@@ -53,8 +53,8 @@ DBS_ONSET_AFTER_SS_MS = 2020.0
 BURST_START_MS = 6100.0  # first step time in the authors' modulation files
 
 # Our PSD estimator, one setting for every series (the paper doesn't state one)
-PSD = {"method": "welch", "window": "hann", "nperseg": 2000, "noverlap": 1000, "detrend": "constant",
-       "scaling": "density", "onesided": True, "discard_ms": 2500.0, "fmax_hz": 200.0}
+PSD = {"dedupe_chunk_boundaries": True, "method": "welch", "window": "hann", "nperseg": 2000, "noverlap": 1000, "detrend": "constant",
+       "scaling": "density", "onesided": True, "discard_ms": 2100.0, "fmax_hz": 200.0}
 
 
 # -- environment checks ------------------------------------------------------------------------
@@ -159,6 +159,30 @@ def read_outputs(res: Path) -> dict:
 
 
 # -- analysis ----------------------------------------------------------------------------------
+CONTROLLER_TS_MS = 20.0  # the DBS script's controller_sampling_time
+
+
+def drop_boundary_repeats(lfp_mV):
+    """Undo a time-base stretch in the DBS script's LFP: (lfp without the repeats, count dropped).
+
+    The script builds STN_LFP chunk by chunk: at each controller call it reads the STN synaptic
+    currents recorded since the last call, then clears the recorder. Every chunk after the first
+    starts with the previous chunk's last sample again, so the stream holds one repeated sample per
+    20 ms call (41 samples per 40). Read at 2 kHz, that stretches time by 41/40 and pulls every
+    frequency down 2.5% (130 Hz shows at 127 Hz). We drop exactly those samples, after checking
+    each one equals its predecessor.
+    """
+    import numpy as np
+
+    x = np.asarray(lfp_mV, dtype=float)
+    first = int((DBS_ONSET_AFTER_SS_MS) * FS_HZ / 1000.0)        # 4040: steady state -> first call
+    step = int(CONTROLLER_TS_MS * FS_HZ / 1000.0) + 1             # 41
+    idx = np.arange(first, x.size, step)
+    if idx.size and not np.all(x[idx] == x[idx - 1]):
+        raise RuntimeError("LFP chunk boundaries don't hold the expected repeated samples")
+    return np.delete(x, idx), int(idx.size)
+
+
 def psd(lfp_mV, **over) -> dict:
     """One-sided Welch PSD of the bipolar STN LFP in V^2/Hz, from ``discard_ms`` after the steady state.
 
@@ -168,13 +192,14 @@ def psd(lfp_mV, **over) -> dict:
     from scipy import signal
 
     cfg = {**PSD, **over}
-    x = np.asarray(lfp_mV, dtype=float)[int(cfg["discard_ms"] * FS_HZ / 1000.0):] * 1e-3  # V
+    x, dropped = drop_boundary_repeats(lfp_mV)
+    x = x[int(cfg["discard_ms"] * FS_HZ / 1000.0):] * 1e-3  # V
     f, p = signal.welch(x, fs=FS_HZ, window=cfg["window"], nperseg=int(cfg["nperseg"]),
                         noverlap=int(cfg["noverlap"]), detrend=cfg["detrend"], scaling="density",
                         return_onesided=True)
     keep = f <= cfg["fmax_hz"]
     return {"freq_hz": f[keep].tolist(), "psd_V2_per_hz": p[keep].tolist(), "psd": cfg,
-            "segment_s": x.size / FS_HZ}
+            "segment_s": x.size / FS_HZ, "boundary_repeats_dropped": dropped}
 
 
 def summary(freq, p) -> dict:
@@ -253,6 +278,9 @@ def main(argv: list[str]) -> int:
         x.add_argument("--runtime-ms", type=float, default=32000.0)
         x.add_argument("--beta-drive", default="constant")
         x.add_argument("--psd", type=json.loads, default={}, help="JSON overrides for PSD settings")
+    n = sub.add_parser("reanalyse", help="recompute run.json / result.json from saved raw.npz (no simulation)")
+    n.add_argument("--out", type=Path, required=True, help="a pair folder")
+    n.add_argument("--psd", type=json.loads, default={})
     a = ap.parse_args(argv)
     if a.check:
         bad = check()
@@ -274,6 +302,20 @@ def main(argv: list[str]) -> int:
                 **spec, **summary(spec["freq_hz"], spec["psd_V2_per_hz"])}
         (a.out / "run.json").write_text(json.dumps(info))
         print(f"DBS {a.dbs_mA} mA: beta peak {info['beta_peak_hz']:.0f} Hz, 22-30 Hz mean {info['mean_22_30']:.3g} V^2/Hz")
+    elif a.cmd == "reanalyse":
+        import numpy as np
+        result = json.loads((a.out / "result.json").read_text())
+        for c in ("dbs_off", "dbs_on"):
+            info = json.loads((a.out / c / "run.json").read_text())
+            spec = psd(np.load(a.out / c / "raw.npz")["lfp_mV"], **a.psd)
+            info.update(spec, **summary(spec["freq_hz"], spec["psd_V2_per_hz"]))
+            (a.out / c / "run.json").write_text(json.dumps(info))
+            result["conditions"][c] = info
+        result["psd"] = {**PSD, **a.psd}
+        off, on = result["conditions"]["dbs_off"], result["conditions"]["dbs_on"]
+        result["dbs_beta_ratio_22_30"] = on["mean_22_30"] / off["mean_22_30"]
+        (a.out / "result.json").write_text(json.dumps(result, indent=1))
+        print(f"reanalysed {a.out}: dropped {off['boundary_repeats_dropped']} repeats per run")
     elif a.cmd == "pair":
         res = pair(a.out, a.seed, a.runtime_ms, a.dbs_mA, a.beta_drive, parallel=not a.serial, psd_over=a.psd,
                    ss_seed=a.ss_seed, ss_dir=a.ss_dir)

@@ -27,9 +27,11 @@ FIXED = {"dt_ms": 0.01, "warmup_s": 6.0, "dbs_frequency_Hz": 130.0, "dbs_pulse_w
 
 # Our run settings (a panel's run.configs may override them under these names)
 DEFAULTS = {
-    # The authors' DBS script runs 32 s from the steady state; on nynxbox that's over an hour per
-    # run (about 0.16 s of wall time per simulated ms), so we run 8 s to keep each job under 30 min.
-    "runtime_ms": 8000.0,
+    # The authors' DBS script runs 32 s from the steady state. On nynxbox the model runs at about
+    # 0.23 s of wall time per simulated ms (the 6 s steady state took 1371 s), so 32 s would take
+    # over 2 h per run. Two runs side by side go at about 0.29 s/ms each, so we run 4.8 s to keep a
+    # DBS off + on pair under a 30 min job (DBS starts at 2.02 s; the PSD uses 2.1 s to the end).
+    "runtime_ms": 4800.0,
     "ss_seed": 0,            # one steady state (seeded 0) shared by every panel seed; None -> per seed
     "psd": {},               # overrides for runner.PSD (Welch, 1 s Hann segments, 50% overlap)
     "timeout_s": 1800.0,     # per simulation process

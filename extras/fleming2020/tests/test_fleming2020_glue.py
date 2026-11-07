@@ -104,3 +104,51 @@ def test_extra_environment_is_ready():
         pytest.skip("upstream not fetched")
     import runner
     assert runner.check() == []
+
+
+def _live_lines(path):
+    """Lines outside triple-quoted blocks and not comments."""
+    inside, out = False, []
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        q = line.count('"""')
+        if not inside and q == 0 and not line.strip().startswith("#"):
+            out.append((n, line))
+        if q % 2:
+            inside = not inside
+    return out
+
+
+@needs_upstream
+def test_patched_scripts_never_write_to_the_filesystem_root():
+    for script in ("run_CBG_Model_Amplitude_Modulation_Controller.py", "run_CBG_Model_to_SS.py"):
+        bad = [n for n, l in _live_lines(fetch.UPSTREAM / script) if '"/Simulation_Output_Results' in l]
+        assert bad == [], f"{script} lines {bad}"
+    live = [l for _, l in _live_lines(fetch.UPSTREAM / "run_CBG_Model_Amplitude_Modulation_Controller.py")]
+    assert sum("OUTPUT_ROOT+" in l for l in live) == 7  # 1 per-call write, 4 csv, LFP, DBS signal
+
+
+def test_drop_boundary_repeats_restores_the_time_base():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    import runner
+    fs, f0 = runner.FS_HZ, 130.0
+    true = np.sin(2 * np.pi * f0 * np.arange(int(4.8 * fs)) / fs)
+    # rebuild the DBS script's stream: a 4040-sample first chunk, then 40-sample chunks that each
+    # start with the previous chunk's last sample again
+    chunks, i = [true[:4040]], 4040
+    while i < true.size:
+        chunks.append(np.concatenate(([true[i - 1]], true[i:i + 40])))
+        i += 40
+    stream = np.concatenate(chunks)
+    fixed, n = runner.drop_boundary_repeats(stream)
+    assert n == len(chunks) - 1 and np.array_equal(fixed, true)
+    spec = runner.psd(stream * 1e3)  # mV in
+    f, p = np.array(spec["freq_hz"]), np.array(spec["psd_V2_per_hz"])
+    assert f[np.argmax(p)] == 130.0
+
+
+def test_drop_boundary_repeats_refuses_an_unexpected_stream():
+    np = pytest.importorskip("numpy")
+    import runner
+    with pytest.raises(RuntimeError):
+        runner.drop_boundary_repeats(np.random.default_rng(0).normal(size=9740))
