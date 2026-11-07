@@ -129,8 +129,60 @@ components:
     mode: linked
     license: GPL-3.0
     credit: Fleming, Dunn & Lowery
-    source: the authors' official GPL-3.0 repository; URL and pinned commit set in extras/fleming2020 when it lands
-    note: Fetched from the authors' official repository at install time, pinned to a commit, for the opt-in extras/fleming2020 module only; never copied into this repo.
+    source: https://github.com/John-E-Fleming/Parkinsons_Cortical_Basal_Ganglia_Network_Model
+    commit: ab1d9da88ce88516f57148e9957ff7a6ceb09801
+    note: "The first author's own repository (companion code to the paper, per its readme); its LICENSE is byte-identical to the FSF GPL-3.0 text. Fetched at install time, pinned to commit ab1d9da, for the opt-in extras/fleming2020 module only; never copied into this repo."
+
+  - id: extra.fleming2020
+    name: Fleming 2020 model runner (opt-in module rl-adaptive-dbs-fleming2020)
+    kind: code
+    mode: extra
+    license: GPL-3.0
+    path: extras/fleming2020/
+    license_file: extras/fleming2020/LICENSE
+    credit: "nynxlabs LLC glue around Fleming, Dunn & Lowery (2020)'s GPL-3.0 code: fetch, install, one patch, runner, pawtrace panel entries. Install with `bash extras/fleming2020/install.sh`; the core never imports it."
+
+  - id: dep.neuron
+    name: NEURON 7.8.2 (simulator, extras/fleming2020 only)
+    kind: library
+    mode: linked
+    license: "NEURON license (7.8.2 wheel metadata: 'Copyright (c) Michael Hines (BSD compatible)'; BSD-3-Clause from 8.0)"
+    source: https://neuron.yale.edu/neuron/
+    credit: Michael Hines and the NEURON developers
+    note: Installed from PyPI into the extra's own environment; not redistributed.
+
+  - id: dep.pynn
+    name: PyNN 0.9.4 (extras/fleming2020 only)
+    kind: library
+    mode: linked
+    license: CeCILL-2.0
+    source: https://github.com/NeuralEnsemble/PyNN
+    credit: The PyNN team
+    note: "Installed from PyPI into the extra's environment; install.sh then copies the authors' Updated_PyNN_Files over it, as the authors' readme instructs (in the gitignored .venv, not in this repo)."
+
+  - id: dep.nrnutils
+    name: nrnutils 0.2.0 (extras/fleming2020 only)
+    kind: library
+    mode: linked
+    license: CeCILL
+    source: https://pypi.org/project/nrnutils/
+    credit: Andrew Davison
+
+  - id: dep.neuralensemble
+    name: neo 0.7.2, quantities 0.12.3, lazyarray 0.3.3 (extras/fleming2020 only)
+    kind: library
+    mode: linked
+    license: BSD-3-Clause
+    source: https://github.com/NeuralEnsemble
+    credit: NeuralEnsemble developers; python-quantities developers
+
+  - id: dep.scipy
+    name: SciPy 1.4.1 (extras/fleming2020 only)
+    kind: library
+    mode: linked
+    license: BSD-3-Clause
+    source: https://scipy.org
+    credit: SciPy developers
 
   - id: dep.pawtrace
     name: pawtrace

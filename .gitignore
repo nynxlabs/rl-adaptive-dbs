@@ -17,3 +17,8 @@ artifacts/
 # agent notes are private: AGENTS.md is a local symlink into master's vault
 # (research/rl-adaptive-dbs-testbed/AGENTS.md), never committed here
 AGENTS.md
+# extras: fetched upstream code (never committed), its builds, and run outputs
+extras/*/.upstream/
+extras/*/.venv/
+extras/*/x86_64/
+extras/*/runs/
