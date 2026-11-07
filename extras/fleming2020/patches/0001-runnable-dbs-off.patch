@@ -1,5 +1,5 @@
 diff --git a/run_CBG_Model_Amplitude_Modulation_Controller.py b/run_CBG_Model_Amplitude_Modulation_Controller.py
-index 8df5770..ed348b4 100644
+index 8df5770..7521ece 100644
 --- a/run_CBG_Model_Amplitude_Modulation_Controller.py
 +++ b/run_CBG_Model_Amplitude_Modulation_Controller.py
 @@ -128,9 +128,10 @@ if __name__ == '__main__':
@@ -43,43 +43,48 @@ index 8df5770..ed348b4 100644
  	
  	# Generate a square wave which represents the DBS signal - Needs to be initialized to zero when unused to prevent open-circuit of cortical collateral extracellular mechanism
  	DBS_Signal, DBS_times, next_DBS_pulse_time = generate_DBS_Signal(start_time=steady_state_duration+10+simulator.state.dt, stop_time=simulation_duration, dt=simulator.state.dt,
-@@ -516,12 +519,12 @@ if __name__ == '__main__':
+@@ -510,7 +513,7 @@ if __name__ == '__main__':
+ 		suffix = "_{:.0f}ms-{:.0f}ms".format(last_write_time, simulator.state.t)
+ 		controller_label = controller.get_label()
+ 		
+-		STN_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/STN_Pop/"+write_index+"STN_Soma_v"+suffix+".mat", 'soma(0.5).v', clear=True)
++		STN_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_Pop/"+write_index+"STN_Soma_v"+suffix+".mat", 'soma(0.5).v', clear=True)
+ 		
+ 		last_write_time = simulator.state.t
+ 	
+@@ -529,10 +532,10 @@ if __name__ == '__main__':
+ 	controller_measured_error_values = np.asarray(controller.get_error_history()) 
+ 	controller_output_values = np.asarray(controller.get_output_history())
+ 	controller_sample_times = np.asarray(controller.get_sample_times()) 
+-	np.savetxt("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/controller_beta_values.csv", controller_measured_beta_values, delimiter=',')
+-	np.savetxt("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/controller_error_values.csv", controller_measured_error_values, delimiter=',')
+-	np.savetxt("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/controller_amplitude_values.csv", controller_output_values, delimiter=',')	
+-	np.savetxt("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/controller_sample_times.csv", controller_sample_times, delimiter=',')
++	np.savetxt(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/controller_beta_values.csv", controller_measured_beta_values, delimiter=',')
++	np.savetxt(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/controller_error_values.csv", controller_measured_error_values, delimiter=',')
++	np.savetxt(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/controller_amplitude_values.csv", controller_output_values, delimiter=',')	
++	np.savetxt(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/controller_sample_times.csv", controller_sample_times, delimiter=',')
+ 	
+ 	# Write the STN LFP to .mat file
+ 	STN_LFP_Block = neo.Block(name='STN_LFP')
+@@ -541,7 +544,7 @@ if __name__ == '__main__':
+ 	STN_LFP_signal = neo.AnalogSignal(STN_LFP, units='mV', t_start=0*pq.ms, sampling_rate=pq.Quantity(simulator.state.dt, '1/ms'))
+ 	STN_LFP_seg.analogsignals.append(STN_LFP_signal)
+ 	
+-	w = neo.io.NeoMatlabIO(filename="/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/STN_LFP.mat") 
++	w = neo.io.NeoMatlabIO(filename=OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_LFP.mat") 
+ 	w.write_block(STN_LFP_Block)
  	
  	"""
- 	# Write population membrane voltage data to file
--	Cortical_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Collateral_v.mat", 'collateral(0.5).v', clear=False)
--	Cortical_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Soma_v.mat", 'soma(0.5).v', clear=True)
--	Interneuron_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Interneuron_Pop/Interneuron_Soma_v.mat", 'soma(0.5).v', clear=True)
--	GPe_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/GPe_Pop/GPe_Soma_v.mat", 'soma(0.5).v', clear=True)
--	GPi_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/GPi_Pop/GPi_Soma_v.mat", 'soma(0.5).v', clear=True)
--	Thalamic_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Thalamic_Pop/Thalamic_Soma_v.mat", 'soma(0.5).v', clear=True)
-+	Cortical_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Collateral_v.mat", 'collateral(0.5).v', clear=False)
-+	Cortical_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Soma_v.mat", 'soma(0.5).v', clear=True)
-+	Interneuron_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Interneuron_Pop/Interneuron_Soma_v.mat", 'soma(0.5).v', clear=True)
-+	GPe_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/GPe_Pop/GPe_Soma_v.mat", 'soma(0.5).v', clear=True)
-+	GPi_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/GPi_Pop/GPi_Soma_v.mat", 'soma(0.5).v', clear=True)
-+	Thalamic_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Thalamic_Pop/Thalamic_Soma_v.mat", 'soma(0.5).v', clear=True)
- 	"""
+@@ -573,7 +576,7 @@ if __name__ == '__main__':
+ 	DBS_times = neo.AnalogSignal(DBS_times_neuron, units='ms', t_start=DBS_times_neuron*pq.ms, sampling_rate=pq.Quantity(1.0/simulator.state.dt, '1/ms'))
+ 	DBS_Signal_seg.analogsignals.append(DBS_times)
  	
- 	# Write controller values to csv files
-@@ -551,7 +554,7 @@ if __name__ == '__main__':
- 	STN_LFP_AMPA_Block.segments.append(STN_LFP_AMPA_seg)
- 	STN_LFP_AMPA_signal = neo.AnalogSignal(STN_LFP_AMPA, units='mV', t_start=0*pq.ms, sampling_rate=pq.Quantity(simulator.state.dt, '1/ms'))
- 	STN_LFP_AMPA_seg.analogsignals.append(STN_LFP_AMPA_signal)
--	w = neo.io.NeoMatlabIO(filename="/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_AMPA.mat") 
-+	w = neo.io.NeoMatlabIO(filename=OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_AMPA.mat") 
- 	w.write_block(STN_LFP_AMPA_Block)
- 	
- 	STN_LFP_GABAa_Block = neo.Block(name='STN_LFP_GABAa')
-@@ -559,7 +562,7 @@ if __name__ == '__main__':
- 	STN_LFP_GABAa_Block.segments.append(STN_LFP_GABAa_seg)
- 	STN_LFP_GABAa_signal = neo.AnalogSignal(STN_LFP_GABAa, units='mV', t_start=0*pq.ms, sampling_rate=pq.Quantity(simulator.state.dt, '1/ms'))
- 	STN_LFP_GABAa_seg.analogsignals.append(STN_LFP_GABAa_signal)
--	w = neo.io.NeoMatlabIO(filename="/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_GABAa.mat") 
-+	w = neo.io.NeoMatlabIO(filename=OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_GABAa.mat") 
- 	w.write_block(STN_LFP_GABAa_Block)
- 	"""
- 	
+-	w = neo.io.NeoMatlabIO(filename="/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/DBS_Signal.mat") 
++	w = neo.io.NeoMatlabIO(filename=OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/DBS_Signal.mat") 
+ 	w.write_block(DBS_Block)
+ 
+ 	print("Simulation Done!")
 diff --git a/run_CBG_Model_to_SS.py b/run_CBG_Model_to_SS.py
 index 9bc1462..6a6f0bf 100644
 --- a/run_CBG_Model_to_SS.py
