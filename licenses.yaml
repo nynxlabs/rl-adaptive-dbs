@@ -90,6 +90,15 @@ components:
     credit: Binh Nguyen
     note: Gap-fill values only, no code copied. If code is ever vendored, keep its MIT license + notice with it. Its plant files port the Kumaravelu model and keep that model's status.
 
+  - id: paper.fleming2020
+    name: "Fleming, Dunn & Lowery 2020 paper (Front. Neurosci. 14:166) and its Supplementary Material"
+    kind: paper
+    mode: reference
+    spec: fleming2020
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Fleming, Dunn & Lowery (2020), Frontiers in Neuroscience 14:166, doi:10.3389/fnins.2020.00166"
+    note: Spec written from the paper only; the authors' code is not a source for it.
+
   - id: code.fleming2020
     name: Fleming, Dunn & Lowery 2020 model code
     kind: code
