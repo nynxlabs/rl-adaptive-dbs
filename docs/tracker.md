@@ -8,13 +8,13 @@ paper's pawtrace spec (`.pawtrace/papers/<paper>/spec.yaml`, private), never her
 | Piece | State |
 | --- | --- |
 | Repo scaffold, pawtrace project, paper rights | done |
-| Ravivarapu intake (arXiv 2507.06326) | spec done: 100 items (32 missing, 12 ambiguous, 1 contradicted), 7 open questions |
+| Ravivarapu intake (arXiv 2507.06326) | spec done: 101 items (33 missing, 13 ambiguous, 3 contradicted), 7 open questions |
 | Nguyen intake | 75 candidate items from the group's code and follow-up paper (9 where they disagree); waiting on Devin's review against ISCAS |
 | Mehregan intake | waiting on Devin's answers to a short interview |
 | Kumaravelu 2016 plant (clean-room, from the manuscript) | parked: the printed synapse strengths leave cortex and striatum silent; questions wait for the authors |
 | Fleming 2020 circuit (the authors' GPL-3.0 code, linked, `extras/fleming2020/`) | in progress |
-| Adapter interfaces, baselines (mock plant), SEA-DBS skeleton | in progress |
-| Adapters, baselines, RL controllers | not started |
+| Adapter interfaces, mock plant (a test double), baselines, SEA-DBS skeleton | done: `adapters/`, `plants/mock/`, `controllers/parkinsons/baselines/`, `controllers/parkinsons/rl/sea_dbs/` (skeleton, no training) |
+| Baseline paper presets, Mehregan and Nguyen controllers, RL training | not started (presets come from each paper's spec; training waits on a real plant) |
 
 ## Rules carried forward
 
@@ -41,3 +41,12 @@ test, or a run, and then moved to the paper's ledger.
   for final runs (pawtrace preregistration).
 - **One energy measure for every controller.** Sum of I²·PW per second over the pulses actually
   delivered, so baselines and RL controllers compare on the same scale.
+- **Calibrated bands.** Thresholds calibrated from no-stimulation percentiles may sit where the
+  stimulated biomarker never returns: on the mock plant, a 25th-75th percentile dual-threshold
+  band lies above every stimulated level, so amplitude mode only ramps down. Check each plant
+  before using the default percentiles, and prefer a paper's own preset when its spec has one.
+- **SEA-DBS gaps outside the spec.** Building the skeleton turned up three details the spec
+  doesn't list yet: the order of the three gradient steps in an update, the form of a_t the
+  predictive model takes, and where the action enters the critic
+  (`controllers/parkinsons/rl/sea_dbs/README.md` § Gaps found). Candidates for spec items or ledger
+  questions.

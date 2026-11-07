@@ -6,7 +6,7 @@ A shared testbed for adaptive deep brain stimulation (DBS) controllers. We want 
 
 We're rebuilding this project from scratch, together with [pawtrace](https://github.com/nynxlabs/pawtrace), our pipeline for rebuilding and checking published computational research. An earlier version of this repository has been retired; this one starts over.
 
-Nothing here runs yet. We're starting with one simulated circuit and three published RL controllers:
+No simulated circuit runs yet. The interfaces, the conventional baselines and a SEA-DBS skeleton run on a toy test plant that models nothing. We're starting with one simulated circuit and three published RL controllers:
 
 - **Circuit:** the cortex–basal ganglia–thalamus model of Kumaravelu, Brocker & Grill (2016), J Comput Neurosci, which we rebuild from the paper itself.
 - **RL controllers:**
