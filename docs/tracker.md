@@ -9,7 +9,8 @@ paper's pawtrace spec (`.pawtrace/papers/<paper>/spec.yaml`, private), never her
 | --- | --- |
 | Repo scaffold, pawtrace project, paper rights | done |
 | Ravivarapu intake (arXiv 2507.06326) | spec done: 100 items (32 missing, 12 ambiguous, 1 contradicted), 7 open questions |
-| Mehregan, Nguyen intake | waiting on Devin's human-intake forms |
+| Nguyen intake | 75 candidate items from the group's code and follow-up paper (9 where they disagree); waiting on Devin's review against ISCAS |
+| Mehregan intake | waiting on Devin's answers to a short interview |
 | Kumaravelu 2016 plant (clean-room, from the manuscript) | parked: the printed synapse strengths leave cortex and striatum silent; questions wait for the authors |
 | Fleming 2020 circuit (the authors' GPL-3.0 code, linked, `extras/fleming2020/`) | in progress |
 | Adapter interfaces, baselines (mock plant), SEA-DBS skeleton | in progress |
