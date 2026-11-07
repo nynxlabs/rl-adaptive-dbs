@@ -1,0 +1,2 @@
+# the Fleming 2020 patch targets upstream files with CRLF line endings: keep its bytes as-is
+extras/fleming2020/patches/*.patch -text

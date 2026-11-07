@@ -1,0 +1,95 @@
+diff --git a/run_CBG_Model_Amplitude_Modulation_Controller.py b/run_CBG_Model_Amplitude_Modulation_Controller.py
+index 8df5770..ed348b4 100644
+--- a/run_CBG_Model_Amplitude_Modulation_Controller.py
++++ b/run_CBG_Model_Amplitude_Modulation_Controller.py
+@@ -128,9 +128,10 @@ if __name__ == '__main__':
+ 	# Setup simulation
+ 	setup(timestep=0.01, rngseed=3695)		
+ 	steady_state_duration = 6000.0			# Duration of simulation steady state
+-	simulation_runtime = 32000.0			# Duration of simulation from steady state
++	simulation_runtime = float(os.environ.get('FLEMING_RUNTIME_MS', 32000.0))			# Duration of simulation from steady state
+ 	simulation_duration = steady_state_duration+simulation_runtime+simulator.state.dt	# Total simulation time
+ 	rec_sampling_interval = 0.5				# Signals are sampled every 0.5 ms
++	OUTPUT_ROOT = os.environ.get('FLEMING_OUTPUT_DIR', '/Simulation_Output_Results')
+ 	Pop_size = 100
+ 	
+ 	# Make beta band filter centred on 25Hz (cutoff frequencies are 21-29 Hz) for biomarker estimation
+@@ -158,7 +159,7 @@ if __name__ == '__main__':
+ 	
+ 	# Save/load Striatal Spike times
+ 	#np.save('Striatal_Spike_Times.npy', striatal_spike_times)		# Save spike times so they can be reloaded 
+-	striatal_spike_times =  np.load('Striatal_Spike_Times.npy')		# Load spike times from file
++	striatal_spike_times =  np.load('Striatal_Spike_Times.npy', allow_pickle=True)		# Load spike times from file
+ 	for i in range(0,Pop_size):
+ 		spike_times = striatal_spike_times[i][0].value
+ 		spike_times = spike_times[spike_times>steady_state_duration]
+@@ -178,8 +179,8 @@ if __name__ == '__main__':
+ 		Striatal_Pop[i].spike_times=striatal_spike_times[i][0]
+ 	
+ 	# Load Cortical bias currents for beta burst modulation
+-	burst_times_script = "burst_times_1.txt"
+-	burst_level_script = "burst_level_1.txt"
++	burst_times_script = os.environ.get('FLEMING_BURST_TIMES', "burst_times_1.txt")
++	burst_level_script = os.environ.get('FLEMING_BURST_LEVELS', "burst_level_1.txt")
+ 	modulation_times = np.loadtxt(burst_times_script, delimiter=',')
+ 	modulation_signal = np.loadtxt(burst_level_script, delimiter=',')
+ 	modulation_signal = 0.02*modulation_signal 								# Scale the modulation signal
+@@ -368,6 +369,8 @@ if __name__ == '__main__':
+ 	#controller = standard_PID_Controller(SetPoint=1.0414e-04, Kp=5.0, Ti=0, Td=0, Ts=0.02, MinValue=0.0, MaxValue=3.0)
+ 	# PI Controller: 
+ 	controller = standard_PID_Controller(SetPoint=1.0414e-04, Kp=0.23, Ti=0.2, Td=0, Ts=0.02, MinValue=0.0, MaxValue=3.0)
++	if os.environ.get('FLEMING_CONTROLLER') == 'constant':
++		controller = Constant_Controller(SetPoint=1.0414e-04, MinValue=0.0, MaxValue=3.0, ConstantValue=float(os.environ.get('FLEMING_CONSTANT_AMPLITUDE', 0.0)), Ts=0.02)
+ 	
+ 	# Generate a square wave which represents the DBS signal - Needs to be initialized to zero when unused to prevent open-circuit of cortical collateral extracellular mechanism
+ 	DBS_Signal, DBS_times, next_DBS_pulse_time = generate_DBS_Signal(start_time=steady_state_duration+10+simulator.state.dt, stop_time=simulation_duration, dt=simulator.state.dt,
+@@ -516,12 +519,12 @@ if __name__ == '__main__':
+ 	
+ 	"""
+ 	# Write population membrane voltage data to file
+-	Cortical_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Collateral_v.mat", 'collateral(0.5).v', clear=False)
+-	Cortical_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Soma_v.mat", 'soma(0.5).v', clear=True)
+-	Interneuron_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Interneuron_Pop/Interneuron_Soma_v.mat", 'soma(0.5).v', clear=True)
+-	GPe_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/GPe_Pop/GPe_Soma_v.mat", 'soma(0.5).v', clear=True)
+-	GPi_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/GPi_Pop/GPi_Soma_v.mat", 'soma(0.5).v', clear=True)
+-	Thalamic_Pop.write_data("/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/Thalamic_Pop/Thalamic_Soma_v.mat", 'soma(0.5).v', clear=True)
++	Cortical_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Collateral_v.mat", 'collateral(0.5).v', clear=False)
++	Cortical_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Cortical_Pop/Cortical_Soma_v.mat", 'soma(0.5).v', clear=True)
++	Interneuron_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Interneuron_Pop/Interneuron_Soma_v.mat", 'soma(0.5).v', clear=True)
++	GPe_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/GPe_Pop/GPe_Soma_v.mat", 'soma(0.5).v', clear=True)
++	GPi_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/GPi_Pop/GPi_Soma_v.mat", 'soma(0.5).v', clear=True)
++	Thalamic_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/Thalamic_Pop/Thalamic_Soma_v.mat", 'soma(0.5).v', clear=True)
+ 	"""
+ 	
+ 	# Write controller values to csv files
+@@ -551,7 +554,7 @@ if __name__ == '__main__':
+ 	STN_LFP_AMPA_Block.segments.append(STN_LFP_AMPA_seg)
+ 	STN_LFP_AMPA_signal = neo.AnalogSignal(STN_LFP_AMPA, units='mV', t_start=0*pq.ms, sampling_rate=pq.Quantity(simulator.state.dt, '1/ms'))
+ 	STN_LFP_AMPA_seg.analogsignals.append(STN_LFP_AMPA_signal)
+-	w = neo.io.NeoMatlabIO(filename="/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_AMPA.mat") 
++	w = neo.io.NeoMatlabIO(filename=OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_AMPA.mat") 
+ 	w.write_block(STN_LFP_AMPA_Block)
+ 	
+ 	STN_LFP_GABAa_Block = neo.Block(name='STN_LFP_GABAa')
+@@ -559,7 +562,7 @@ if __name__ == '__main__':
+ 	STN_LFP_GABAa_Block.segments.append(STN_LFP_GABAa_seg)
+ 	STN_LFP_GABAa_signal = neo.AnalogSignal(STN_LFP_GABAa, units='mV', t_start=0*pq.ms, sampling_rate=pq.Quantity(simulator.state.dt, '1/ms'))
+ 	STN_LFP_GABAa_seg.analogsignals.append(STN_LFP_GABAa_signal)
+-	w = neo.io.NeoMatlabIO(filename="/Simulation_Output_Results/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_GABAa.mat") 
++	w = neo.io.NeoMatlabIO(filename=OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_LFP_GABAa.mat") 
+ 	w.write_block(STN_LFP_GABAa_Block)
+ 	"""
+ 	
+diff --git a/run_CBG_Model_to_SS.py b/run_CBG_Model_to_SS.py
+index 9bc1462..6a6f0bf 100644
+--- a/run_CBG_Model_to_SS.py
++++ b/run_CBG_Model_to_SS.py
+@@ -153,7 +153,7 @@ if __name__ == '__main__':
+ 	STN_space = space.RandomStructure(boundary=space.Sphere(2000))				# Sphere with radius 2000um
+ 	
+ 	# Generate poisson distributed spike time striatal input
+-	striatal_spike_times =  np.load('Striatal_Spike_Times.npy')					# Load spike times from file
++	striatal_spike_times =  np.load('Striatal_Spike_Times.npy', allow_pickle=True)					# Load spike times from file
+ 	
+ 	# Generate the cortico-basal ganglia neuron populations
+ 	Cortical_Pop = Population(Pop_size, Cortical_Neuron_Type(soma_bias_current_amp=0.245), structure=STN_space, label='Cortical Neurons') # Better than above (ibias=0.2575)

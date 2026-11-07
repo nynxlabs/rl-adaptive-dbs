@@ -1,0 +1,40 @@
+# rl-adaptive-dbs-fleming2020: opt-in GPL-3.0 glue that runs Fleming, Dunn & Lowery (2020)'s own
+# model code (fetched at install time, never committed). Its own uv project with its own Python,
+# because the authors' stack (NEURON 7.8 + PyNN 0.9.4) predates the core's Python 3.11.
+# Install: bash extras/fleming2020/install.sh   (see README.md)
+[project]
+name = "rl-adaptive-dbs-fleming2020"
+version = "0.0.1"
+description = "Opt-in module: runs Fleming, Dunn & Lowery (2020)'s cortico-basal ganglia model from the authors' GPL-3.0 code."
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = "==3.8.*"
+# Pinned to the code's era (written April 2019, paper March 2020). PyNN 0.9.4 is the release the
+# authors' Updated_PyNN_Files overlay is based on; NEURON 7.8.2 is the oldest NEURON with Linux
+# wheels on PyPI. The rest are the matching releases from that time.
+dependencies = [
+    "neuron==7.8.2",
+    "PyNN==0.9.4",
+    "neo==0.7.2",
+    "quantities==0.12.3",
+    "lazyarray==0.3.3",
+    "nrnutils==0.2.0",
+    "numpy==1.17.5",
+    "scipy==1.4.1",
+    # NEURON 7.8's nrnivmodl wrapper imports pkg_resources
+    "setuptools==49.6.0",
+]
+
+[dependency-groups]
+dev = ["pytest==7.4.4"]
+
+[tool.uv]
+# A virtual project: uv installs the pinned dependencies into extras/fleming2020/.venv; the glue
+# runs as scripts from this folder, and the core imports only `extras.fleming2020.panels`.
+package = false
+python-preference = "managed"
+
+[tool.uv.extra-build-dependencies]
+# nrnutils 0.2.0's setup.py imports neuron without declaring it
+nrnutils = ["neuron==7.8.2"]
