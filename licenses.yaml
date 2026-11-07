@@ -51,6 +51,30 @@ components:
     credit: So, Kent & Grill (2012)
     note: Spec lands with the plant.
 
+  - id: paper.bronte-stewart2020
+    name: Bronte-Stewart et al. 2020 (single- and dual-threshold adaptive DBS; cited by the baselines)
+    kind: paper
+    mode: reference
+    spec: bronte-stewart2020
+    credit: Bronte-Stewart et al. (2020)
+    note: "CC BY. Cited by name in controllers/parkinsons/baselines/ (continuous, single and dual threshold); no values taken yet. Spec lands with its baseline presets."
+
+  - id: paper.su2019
+    name: Su et al. 2019 (closed-loop DBS on a model; cited by the P / PI baselines)
+    kind: paper
+    mode: reference
+    spec: su2019
+    credit: Su et al. (2019)
+    note: "CC BY. Cited by name in controllers/parkinsons/baselines/pi.py; no values taken yet. Spec lands with its baseline presets."
+
+  - id: paper.zhu2021
+    name: Zhu et al. 2021 (closed-loop DBS on a model; cited by the P / PI baselines)
+    kind: paper
+    mode: reference
+    spec: zhu2021
+    credit: Zhu et al. (2021)
+    note: "CC BY. Cited by name in controllers/parkinsons/baselines/pi.py; no values taken yet. Spec lands with its baseline presets."
+
   - id: controller.ravivarapu
     name: SEA-DBS controller (Ravivarapu et al.)
     kind: controller
