@@ -54,4 +54,5 @@ tests fail if this table is stale or a piece breaks the rules above.
 | Fleming, Dunn & Lowery 2020 model code | code | linked | GPL-3.0 |  | Fleming, Dunn & Lowery · `the authors' official GPL-3.0 repository; URL and pinned commit set in extras/fleming2020 when it lands` · Fetched from the authors' official repository at install time, pinned to a commit, for the opt-in extras/fleming2020 module only; never copied into this repo. |
 | pawtrace | tool | linked | Apache-2.0 |  | nynxlabs LLC · `https://github.com/nynxlabs/pawtrace` |
 | NumPy | library | linked | BSD-3-Clause |  | NumPy developers · `https://numpy.org` |
+| PyTorch (optional `rl` extra, for the RL controllers) | library | linked | BSD-3-Clause |  | PyTorch contributors · `https://pytorch.org` · Optional extra `rl` (uv installs the CPU-only build). Its wheel bundles third-party code under permissive licenses (Apache-2.0, BSD, MIT, BSL-1.0, ISC, Zlib); it pulls in sympy, mpmath, networkx, jinja2, markupsafe, fsspec (BSD), filelock, setuptools (MIT) and typing-extensions (PSF-2.0). |
 <!-- licenses-table:end -->

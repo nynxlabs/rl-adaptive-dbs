@@ -147,3 +147,12 @@ components:
     license: BSD-3-Clause
     source: https://numpy.org
     credit: NumPy developers
+
+  - id: dep.torch
+    name: PyTorch (optional `rl` extra, for the RL controllers)
+    kind: library
+    mode: linked
+    license: BSD-3-Clause
+    source: https://pytorch.org
+    credit: PyTorch contributors
+    note: "Optional extra `rl` (uv installs the CPU-only build). Its wheel bundles third-party code under permissive licenses (Apache-2.0, BSD, MIT, BSL-1.0, ISC, Zlib); it pulls in sympy, mpmath, networkx, jinja2, markupsafe, fsspec (BSD), filelock, setuptools (MIT) and typing-extensions (PSF-2.0)."

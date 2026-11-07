@@ -10,6 +10,10 @@ dependencies = [
     "numpy>=1.26",
 ]
 
+[project.optional-dependencies]
+# RL controllers (SEA-DBS's actor, critic and predictive model need autograd)
+rl = ["torch>=2.9"]
+
 [dependency-groups]
 dev = [
     "pytest>=8",
@@ -17,7 +21,18 @@ dev = [
     # the extract extra brings pypdfium2 + pillow for `pawtrace extract`
     "pawtrace[extract] @ git+https://github.com/nynxlabs/pawtrace@f71ea17",
     "pyyaml>=6.0.3",
+    # the tests cover the RL controllers too
+    "rl-adaptive-dbs[rl]",
 ]
+
+# uv installs the CPU-only torch build (no CUDA download); pip users get torch from PyPI.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [build-system]
 requires = ["hatchling>=1.27"]
