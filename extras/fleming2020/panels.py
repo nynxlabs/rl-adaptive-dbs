@@ -32,7 +32,9 @@ DEFAULTS = {
     # over 2 h per run. Two runs side by side go at about 0.29 s/ms each, so we run 4.8 s to keep a
     # DBS off + on pair under a 30 min job (DBS starts at 2.02 s; the PSD uses 2.1 s to the end).
     "runtime_ms": 4800.0,
-    "ss_seed": 0,            # one steady state (seeded 0) shared by every panel seed; None -> per seed
+    # None: one steady state per seed (seeded with it). A shared steady state makes seeds moot: the
+    # post-warm-up noise has no effect on the DBS runs (seed 1 from ss0 was bit-identical to seed 0).
+    "ss_seed": None,
     "psd": {},               # overrides for runner.PSD (Welch, 1 s Hann segments, 50% overlap)
     "timeout_s": 1800.0,     # per simulation process
     "out": None,             # run folder; default runs/fleming2020/beta-healthy-pd/<key>
