@@ -4,10 +4,12 @@
 
 The code is never committed to rl-adaptive-dbs. This script clones it at install time, pinned to
 one commit, into ``extras/fleming2020/.upstream/`` (gitignored), checks the commit and the
-LICENSE, and applies our patches from ``patches/`` (none at the moment).
+LICENSE, and applies our patches from ``patches/``. It records a hash of the patches it applied
+(``.upstream/.applied-patches.json``), so a changed patch is re-applied to a checkout that's
+already at the pin, and runs made under the old patch can tell (``runner._key``).
 
-    python extras/fleming2020/fetch.py           # fetch (no-op when already at the pin)
-    python extras/fleming2020/fetch.py --check   # exit 1 unless .upstream/ is at the pin
+    python extras/fleming2020/fetch.py           # fetch, or re-apply changed patches
+    python extras/fleming2020/fetch.py --check   # exit 1 unless .upstream/ is at the pin with the current patches
     python extras/fleming2020/fetch.py --force   # wipe .upstream/ and fetch again
 
 Stdlib only, so it runs under any Python 3.8+ before the extra's environment exists.
@@ -15,6 +17,7 @@ Stdlib only, so it runs under any Python 3.8+ before the extra's environment exi
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -28,6 +31,7 @@ LICENSE_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb369
 HERE = Path(__file__).resolve().parent
 UPSTREAM = HERE / ".upstream"
 PATCHES = HERE / "patches"
+APPLIED = UPSTREAM / ".applied-patches.json"  # untracked in the upstream checkout, never in ours
 
 
 def _git(*args: str, cwd: Path = UPSTREAM) -> str:
@@ -58,10 +62,37 @@ def patches() -> list[Path]:
     return sorted(PATCHES.glob("*.patch")) if PATCHES.exists() else []
 
 
+def patch_digest() -> str:
+    """sha256 over every patch's name and bytes, in apply order."""
+    h = hashlib.sha256()
+    for p in patches():
+        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def patches_current() -> bool:
+    """True when .upstream/ holds exactly the patches in ``patches/`` as they are now."""
+    try:
+        return json.loads(APPLIED.read_text()).get("sha256") == patch_digest()
+    except (OSError, ValueError):
+        return False
+
+
+def apply_patches() -> None:
+    """Revert upstream's tracked files to the pin, then apply ``patches/`` and record their hash."""
+    _git("checkout", "-q", "--", ".")
+    for p in patches():
+        _git("apply", "--whitespace=nowarn", str(p))
+        print(f"applied {p.name}")
+    APPLIED.write_text(json.dumps({"sha256": patch_digest(), "patches": [p.name for p in patches()]}))
+
+
 def fetch(force: bool = False) -> Path:
     if force and UPSTREAM.exists():
         shutil.rmtree(UPSTREAM)
     if is_fetched():
+        if not patches_current():
+            apply_patches()
         return UPSTREAM
     if UPSTREAM.exists():
         sys.exit(f"{UPSTREAM} exists but is not at {COMMIT[:12]}; rerun with --force")
@@ -74,16 +105,15 @@ def fetch(force: bool = False) -> Path:
         sys.exit(f"fetched {head()} but the pin is {COMMIT}")
     if not license_ok():
         sys.exit("upstream LICENSE is not the GPL-3.0 text we pinned; stopping")
-    for p in patches():
-        _git("apply", "--whitespace=nowarn", str(p))
-        print(f"applied {p.name}")
+    apply_patches()
     return UPSTREAM
 
 
 def main(argv: list[str]) -> int:
     if "--check" in argv:
-        ok = is_fetched()
-        print(f"{'ok' if ok else 'missing'}  {UPSTREAM} @ {COMMIT[:12]}")
+        ok = is_fetched() and patches_current()
+        state = "ok" if ok else ("patches changed" if is_fetched() else "missing")
+        print(f"{state}  {UPSTREAM} @ {COMMIT[:12]}")
         return 0 if ok else 1
     path = fetch(force="--force" in argv)
     print(f"ok  {path} @ {COMMIT[:12]} (GPL-3.0)")

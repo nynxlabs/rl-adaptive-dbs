@@ -8,9 +8,9 @@ install.sh). The model is the authors' scripts in ``.upstream/``, patched only b
 ``.upstream/``, so ``steady_state.bin`` and outputs never collide.
 
     python runner.py --check
-    python runner.py steady-state --out DIR [--seed 0]
-    python runner.py run --dbs-mA 0|2.5 --out DIR --steady-state FILE [--seed 0] [--runtime-ms 32000]
-    python runner.py pair --out DIR [--seed 0] [--runtime-ms 32000] [--dbs-mA 2.5]
+    python runner.py steady-state --out DIR [--seed 0] [--timeout-s S]
+    python runner.py run --dbs-mA 0|2.5 --out DIR --steady-state FILE [--seed 0] [--runtime-ms 32000] [--timeout-s S]
+    python runner.py pair --out DIR [--seed 0] [--runtime-ms 32000] [--dbs-mA 2.5] [--timeout-s S] [--reuse]
 
 ``pair`` = the authors' steady state (6 s), then DBS off and open-loop DBS from it, side by
 side, same seed. The network is the published (parkinsonian) one; the authors' code has no
@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import argparse
 import filecmp
+import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -51,6 +53,10 @@ DBS_FREQUENCY_HZ = 130.0
 DBS_PULSE_WIDTH_US = 60.0
 DBS_ONSET_AFTER_SS_MS = 2020.0
 BURST_START_MS = 6100.0  # first step time in the authors' modulation files
+# The patched script's Constant_Controller clips its output to MaxValue=3.0 mA (like the authors'
+# PI controller), so a larger request would run at 3 mA while we'd record the request.
+MAX_DBS_MA = 3.0
+BETA_DRIVES = ("constant",) + tuple(f"bursts:{k}" for k in range(1, 11))
 
 # Our PSD estimator, one setting for every series (the paper doesn't state one)
 PSD = {"dedupe_chunk_boundaries": True, "method": "welch", "window": "hann", "nperseg": 2000, "noverlap": 1000, "detrend": "constant",
@@ -62,6 +68,8 @@ def check() -> list[str]:
     problems = []
     if not fetch.is_fetched():
         return [f"upstream not fetched at {fetch.COMMIT[:12]}: run install.sh"]
+    if not fetch.patches_current():
+        problems.append("patches/ changed since they were applied: run install.sh (or fetch.py)")
     if not (UPSTREAM / "x86_64" / ".libs" / "libnrnmech.so").exists():
         problems.append("model mechanisms not compiled: run install.sh")
     try:
@@ -89,6 +97,8 @@ def workdir(path: Path) -> Path:
 
 
 def _run_script(script: str, cwd: Path, seed: int, env: dict, log: Path, timeout_s: float | None) -> float:
+    # The model runs in-process in _boot.py (no children of its own), so subprocess.run's kill on
+    # timeout stops all of it.
     t0 = time.time()
     with log.open("w") as fh:
         proc = subprocess.run([sys.executable, str(BOOT), str(int(seed)), script], cwd=cwd,
@@ -99,8 +109,21 @@ def _run_script(script: str, cwd: Path, seed: int, env: dict, log: Path, timeout
     return time.time() - t0
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _key(**extra) -> dict:
-    return {"commit": fetch.COMMIT, "patches": [p.name for p in fetch.patches()], **extra}
+    """What a steady state depends on: the pin, the patches' content, the seeding boot script."""
+    return {"commit": fetch.COMMIT, "patches_sha256": fetch.patch_digest(), "boot_sha256": _sha256(BOOT), **extra}
+
+
+def check_settings(dbs_mA: float, beta_drive: str) -> None:
+    """Refuse what the patched script can't run as asked, before any simulation starts."""
+    if not 0.0 <= float(dbs_mA) <= MAX_DBS_MA:
+        raise ValueError(f"dbs_mA={dbs_mA}: the script's constant controller runs 0..{MAX_DBS_MA} mA")
+    if beta_drive not in BETA_DRIVES:
+        raise ValueError(f"beta_drive must be 'constant' or 'bursts:1'..'bursts:10', got {beta_drive!r}")
 
 
 # -- runs --------------------------------------------------------------------------------------
@@ -125,6 +148,7 @@ def _write_row(path: Path, values) -> None:
 def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float = 32000.0,
         beta_drive: str = "constant", timeout_s: float | None = None) -> dict:
     """One run from the steady state with constant-amplitude DBS (0 = DBS off); raw outputs."""
+    check_settings(dbs_mA, beta_drive)
     out = workdir(out)
     shutil.copyfile(steady, out / "steady_state.bin")
     env = {"FLEMING_CONTROLLER": "constant", "FLEMING_CONSTANT_AMPLITUDE": repr(float(dbs_mA)),
@@ -134,17 +158,19 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
         _write_row(out / "burst_times_constant.txt", [BURST_START_MS, BURST_START_MS + 100.0])
         _write_row(out / "burst_level_constant.txt", [0.0, 0.0])
         env["FLEMING_BURST_TIMES"], env["FLEMING_BURST_LEVELS"] = "burst_times_constant.txt", "burst_level_constant.txt"
-    elif beta_drive.startswith("bursts:") and beta_drive.split(":")[1] in [str(k) for k in range(1, 11)]:
+    else:  # bursts:<k>, checked above
         k = beta_drive.split(":")[1]
         env["FLEMING_BURST_TIMES"], env["FLEMING_BURST_LEVELS"] = f"burst_times_{k}.txt", f"burst_level_{k}.txt"
-    else:
-        raise ValueError(f"beta_drive must be 'constant' or 'bursts:1'..'bursts:10', got {beta_drive!r}")
     # the authors' script writes under the controller's label but doesn't create the folders
     res = out / "output" / "Controller_Simulations" / "Amp" / ("Constant_Controller/%f%s" % (float(dbs_mA), "mA"))
     (res / "STN_Pop").mkdir(parents=True, exist_ok=True)
     wall = _run_script(DBS_SCRIPT, out, seed, env, out / "run.log", timeout_s)
     shutil.rmtree(res / "STN_Pop", ignore_errors=True)  # per-call soma voltages; unused, ~1600 files
-    return {"wall_s": wall, **read_outputs(res)}
+    raw = {"wall_s": wall, **read_outputs(res)}
+    delivered = sorted(set(raw["dbs_amplitude_mA"].tolist()))
+    if delivered != [float(dbs_mA)]:
+        raise RuntimeError(f"asked for {dbs_mA} mA, the controller delivered {delivered}")
+    return raw
 
 
 def read_outputs(res: Path) -> dict:
@@ -220,34 +246,73 @@ def summary(freq, p) -> dict:
             "max_128_132": peak(128, 132)[1]}
 
 
+def identity(seed: int, ss_seed: int, runtime_ms: float, dbs_mA: float, beta_drive: str) -> dict:
+    """Everything a pair's simulations depend on; a saved pair is reused only if it matches."""
+    return {**_key(seed=int(seed), ss_seed=int(ss_seed)), "runner_sha256": _sha256(Path(__file__)),
+            "runtime_ms": float(runtime_ms), "dbs_mA": float(dbs_mA), "beta_drive": beta_drive}
+
+
+def _run_children(cmds: dict, parallel: bool, timeout_s: float | None) -> dict:
+    """Run ``runner.py run`` children, each in its own process group (it holds the model process),
+    and kill every group still alive on a timeout, an error or SIGTERM: no orphaned simulations."""
+    procs: dict = {}
+    try:
+        if parallel:
+            procs = {c: subprocess.Popen(cmd, start_new_session=True) for c, cmd in cmds.items()}
+            deadline = None if timeout_s is None else time.monotonic() + float(timeout_s)
+            return {c: p.wait(timeout=None if deadline is None else max(0.0, deadline - time.monotonic()))
+                    for c, p in procs.items()}
+        codes = {}
+        for c, cmd in cmds.items():
+            procs[c] = subprocess.Popen(cmd, start_new_session=True)
+            codes[c] = procs[c].wait(timeout=timeout_s)
+        return codes
+    finally:
+        for p in procs.values():
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait()
+
+
 def pair(out: Path, seed: int = 0, runtime_ms: float = 32000.0, dbs_mA: float = 2.5, beta_drive: str = "constant",
          parallel: bool = True, timeout_s: float | None = None, psd_over: dict | None = None,
-         ss_seed: int | None = None, ss_dir: Path | None = None) -> dict:
+         ss_seed: int | None = None, ss_dir: Path | None = None, reuse: bool = False) -> dict:
     """Steady state, then DBS off and DBS on from it (same seed); spectra + summary -> out/result.json.
 
     ``ss_seed`` seeds the steady-state run (default: ``seed``); ``ss_dir`` lets several seeds share
     one steady state (it's the slow part: about 20 min of a 6 s run on our workstation).
+    ``timeout_s`` caps each simulation process. ``reuse`` returns a saved pair whose
+    ``identity`` matches (re-analysed from its raw.npz if only the PSD settings differ).
     """
+    check_settings(dbs_mA, beta_drive)
     out = Path(out)
     ss_seed = seed if ss_seed is None else ss_seed
+    ident = identity(seed, ss_seed, runtime_ms, dbs_mA, beta_drive)
+    psd_eff = {**PSD, **(psd_over or {})}
+    saved = out / "result.json"
+    if reuse and saved.exists():
+        r = json.loads(saved.read_text())
+        if r.get("identity") == ident:
+            return r if r.get("psd") == psd_eff else reanalyse(out, psd_over or {})
     ss_dir = Path(ss_dir) if ss_dir else out / "steady_state"
     ss = steady_state(ss_dir, seed=ss_seed, timeout_s=timeout_s)
     conds = {"dbs_off": 0.0, "dbs_on": float(dbs_mA)}
     cmds = {c: [sys.executable, str(Path(__file__)), "run", "--dbs-mA", repr(a), "--out", str(out / c),
                 "--steady-state", str(ss), "--seed", str(seed), "--runtime-ms", repr(float(runtime_ms)),
-                "--beta-drive", beta_drive, "--psd", json.dumps(psd_over or {})] for c, a in conds.items()}
-    if parallel:
-        procs = {c: subprocess.Popen(cmd) for c, cmd in cmds.items()}
-        codes = {c: p.wait(timeout=timeout_s) for c, p in procs.items()}
-    else:
-        codes = {c: subprocess.run(cmd, timeout=timeout_s).returncode for c, cmd in cmds.items()}
+                "--beta-drive", beta_drive, "--psd", json.dumps(psd_over or {})]
+                + (["--timeout-s", repr(float(timeout_s))] if timeout_s else []) for c, a in conds.items()}
+    saved.unlink(missing_ok=True)  # never leave an old result beside new runs
+    codes = _run_children(cmds, parallel, timeout_s)
     if any(codes.values()):
         raise RuntimeError(f"runs failed: {codes}")
     result = {"seed": int(seed), "ss_seed": int(ss_seed), "runtime_ms": float(runtime_ms), "beta_drive": beta_drive,
               "dbs_on": {"amplitude_mA": float(dbs_mA), "frequency_Hz": DBS_FREQUENCY_HZ,
                          "pulse_width_us": DBS_PULSE_WIDTH_US},
-              "psd": {**PSD, **(psd_over or {})}, "commit": fetch.COMMIT,
-              "patches": [p.name for p in fetch.patches()],
+              "psd": psd_eff, "commit": fetch.COMMIT,
+              "patches": [p.name for p in fetch.patches()], "identity": ident,
               "steady_state_wall_s": json.loads((ss_dir / "steady_state.json").read_text())["wall_s"],
               "conditions": {c: json.loads((out / c / "run.json").read_text()) for c in conds}}
     off, on = result["conditions"]["dbs_off"], result["conditions"]["dbs_on"]
@@ -256,13 +321,38 @@ def pair(out: Path, seed: int = 0, runtime_ms: float = 32000.0, dbs_mA: float = 
     return result
 
 
+def reanalyse(out: Path, psd_over: dict) -> dict:
+    """Recompute run.json / result.json of a pair folder from its saved raw.npz (no simulation)."""
+    import numpy as np
+
+    out = Path(out)
+    result = json.loads((out / "result.json").read_text())
+    for c in ("dbs_off", "dbs_on"):
+        info = json.loads((out / c / "run.json").read_text())
+        spec = psd(np.load(out / c / "raw.npz")["lfp_mV"], **psd_over)
+        info.update(spec, **summary(spec["freq_hz"], spec["psd_V2_per_hz"]))
+        (out / c / "run.json").write_text(json.dumps(info))
+        result["conditions"][c] = info
+    result["psd"] = {**PSD, **psd_over}
+    off, on = result["conditions"]["dbs_off"], result["conditions"]["dbs_on"]
+    result["dbs_beta_ratio_22_30"] = on["mean_22_30"] / off["mean_22_30"]
+    (out / "result.json").write_text(json.dumps(result, indent=1))
+    return result
+
+
+def _exit_on_sigterm(signum, frame):
+    raise SystemExit(128 + signum)  # unwinds through _run_children's cleanup
+
+
 def main(argv: list[str]) -> int:
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("steady-state")
     s.add_argument("--out", type=Path, required=True)
     s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--timeout-s", type=float, default=None)
     r = sub.add_parser("run")
     r.add_argument("--dbs-mA", type=float, required=True)
     r.add_argument("--out", type=Path, required=True)
@@ -273,7 +363,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--serial", action="store_true")
     p.add_argument("--ss-seed", type=int, default=None, help="seed of the steady-state run (default: --seed)")
     p.add_argument("--ss-dir", type=Path, default=None, help="shared steady-state folder")
+    p.add_argument("--reuse", action="store_true", help="return a saved pair with the same identity")
     for x in (r, p):
+        x.add_argument("--timeout-s", type=float, default=None, help="cap per simulation process")
         x.add_argument("--seed", type=int, default=0)
         x.add_argument("--runtime-ms", type=float, default=32000.0)
         x.add_argument("--beta-drive", default="constant")
@@ -290,10 +382,10 @@ def main(argv: list[str]) -> int:
             print(f"ok  Fleming 2020 model ready (upstream {fetch.COMMIT[:12]}, PyNN overlay, mechanisms)")
         return 1 if bad else 0
     if a.cmd == "steady-state":
-        print(steady_state(a.out, a.seed))
+        print(steady_state(a.out, a.seed, timeout_s=a.timeout_s))
     elif a.cmd == "run":
         import numpy as np
-        raw = run(a.out, a.steady_state, a.dbs_mA, a.seed, a.runtime_ms, a.beta_drive)
+        raw = run(a.out, a.steady_state, a.dbs_mA, a.seed, a.runtime_ms, a.beta_drive, timeout_s=a.timeout_s)
         np.savez_compressed(a.out / "raw.npz", lfp_mV=raw["lfp_mV"], beta_arv=raw["beta_arv"],
                             dbs_amplitude_mA=raw["dbs_amplitude_mA"])
         spec = psd(raw["lfp_mV"], **a.psd)
@@ -303,22 +395,12 @@ def main(argv: list[str]) -> int:
         (a.out / "run.json").write_text(json.dumps(info))
         print(f"DBS {a.dbs_mA} mA: beta peak {info['beta_peak_hz']:.0f} Hz, 22-30 Hz mean {info['mean_22_30']:.3g} V^2/Hz")
     elif a.cmd == "reanalyse":
-        import numpy as np
-        result = json.loads((a.out / "result.json").read_text())
-        for c in ("dbs_off", "dbs_on"):
-            info = json.loads((a.out / c / "run.json").read_text())
-            spec = psd(np.load(a.out / c / "raw.npz")["lfp_mV"], **a.psd)
-            info.update(spec, **summary(spec["freq_hz"], spec["psd_V2_per_hz"]))
-            (a.out / c / "run.json").write_text(json.dumps(info))
-            result["conditions"][c] = info
-        result["psd"] = {**PSD, **a.psd}
-        off, on = result["conditions"]["dbs_off"], result["conditions"]["dbs_on"]
-        result["dbs_beta_ratio_22_30"] = on["mean_22_30"] / off["mean_22_30"]
-        (a.out / "result.json").write_text(json.dumps(result, indent=1))
+        result = reanalyse(a.out, a.psd)
+        off = result["conditions"]["dbs_off"]
         print(f"reanalysed {a.out}: dropped {off['boundary_repeats_dropped']} repeats per run")
     elif a.cmd == "pair":
         res = pair(a.out, a.seed, a.runtime_ms, a.dbs_mA, a.beta_drive, parallel=not a.serial, psd_over=a.psd,
-                   ss_seed=a.ss_seed, ss_dir=a.ss_dir)
+                   ss_seed=a.ss_seed, ss_dir=a.ss_dir, timeout_s=a.timeout_s, reuse=a.reuse)
         keys = ("beta_peak_hz", "beta_peak", "argmax_2_150_hz", "median_5_100", "mean_22_30", "max_128_132", "wall_s")
         print(json.dumps({c: {k: v[k] for k in keys} for c, v in res["conditions"].items()}, indent=1))
         print("DBS on / off, 22-30 Hz mean PSD:", round(res["dbs_beta_ratio_22_30"], 4))

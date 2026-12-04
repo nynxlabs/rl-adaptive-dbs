@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -24,6 +25,10 @@ RUNNER = HERE / "runner.py"
 # The authors' scripts fix these; a panel config that asks for something else is an error, not
 # a silent mismatch.
 FIXED = {"dt_ms": 0.01, "warmup_s": 6.0, "dbs_frequency_Hz": 130.0, "dbs_pulse_width_us": 60.0}
+# Same limits as runner.check_settings (repeated here: this module stays stdlib-only and never
+# imports the runner), so a bad config fails before the ~23 min steady state.
+MAX_DBS_MA = 3.0
+BETA_DRIVES = ("constant",) + tuple(f"bursts:{k}" for k in range(1, 11))
 
 # Our run settings (a panel's run.configs may override them under these names)
 DEFAULTS = {
@@ -38,8 +43,9 @@ DEFAULTS = {
     "psd": {},               # overrides for runner.PSD (Welch, 1 s Hann segments, 50% overlap)
     "timeout_s": 1800.0,     # per simulation process
     "out": None,             # run folder; default runs/fleming2020/beta-healthy-pd/<key>
-    "reuse": True,           # reuse a finished run with the same settings
+    "reuse": True,           # reuse a finished run with the same settings (runner.identity)
 }
+STOP_GRACE_S = 15.0          # after SIGTERM, before SIGKILL
 
 
 def _settings(config: dict) -> dict:
@@ -55,7 +61,27 @@ def _settings(config: dict) -> dict:
     for k, v in checks.items():
         if float(v) != FIXED[k]:
             raise ValueError(f"{k}={v}: the authors' scripts fix it at {FIXED[k]}")
-    return {**cfg, "beta_drive": drive, "dbs_mA": float(dbs["amplitude_mA"])}
+    amp = float(dbs["amplitude_mA"])
+    if not 0.0 <= amp <= MAX_DBS_MA:
+        raise ValueError(f"amplitude_mA={amp}: the script's constant controller runs 0..{MAX_DBS_MA} mA")
+    if drive not in BETA_DRIVES:
+        raise ValueError(f"beta_drive must be 'constant' or 'bursts:1'..'bursts:10', got {drive!r}")
+    return {**cfg, "beta_drive": drive, "dbs_mA": amp}
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """Stop the runner and everything under it: SIGTERM to its process group (the runner kills
+    its children's groups as it exits), then SIGKILL after a grace period."""
+    for sig, wait in ((signal.SIGTERM, STOP_GRACE_S), (signal.SIGKILL, None)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def run_pair(config: dict, seed: int) -> dict:
@@ -68,19 +94,25 @@ def run_pair(config: dict, seed: int) -> dict:
     out = Path(cfg["out"]) if cfg["out"] else base / key
     ss_dir = base / f"steady-state-ss{ss_seed}"
     res = out / "result.json"
-    if cfg["reuse"] and res.exists():
-        r = json.loads(res.read_text())
-        if all(r["psd"].get(k) == v for k, v in cfg["psd"].items()):
-            return r
     if not VENV_PY.exists():
         raise RuntimeError("Fleming 2020 module not installed: run `bash extras/fleming2020/install.sh`")
     cmd = [str(VENV_PY), "-I", str(RUNNER), "pair", "--out", str(out), "--seed", str(int(seed)),
            "--runtime-ms", repr(float(cfg["runtime_ms"])), "--dbs-mA", repr(cfg["dbs_mA"]),
            "--beta-drive", cfg["beta_drive"], "--psd", json.dumps(cfg["psd"]),
-           "--ss-seed", str(ss_seed), "--ss-dir", str(ss_dir)]
+           "--ss-seed", str(ss_seed), "--ss-dir", str(ss_dir), "--timeout-s", repr(float(cfg["timeout_s"]))]
+    if cfg["reuse"]:
+        cmd.append("--reuse")  # the runner checks the saved pair's identity (code, patches, settings)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
-    # steady state, then the two runs side by side
-    subprocess.run(cmd, check=True, env=env, timeout=2 * float(cfg["timeout_s"]) + 60)
+    # steady state, then the two runs side by side; each capped at timeout_s by the runner, and the
+    # whole tree in its own process group so a timeout here leaves nothing running
+    proc = subprocess.Popen(cmd, env=env, start_new_session=True)
+    try:
+        code = proc.wait(timeout=2 * float(cfg["timeout_s"]) + 120)
+    except BaseException:
+        _stop(proc)
+        raise
+    if code:
+        raise subprocess.CalledProcessError(code, cmd)
     return json.loads(res.read_text())
 
 

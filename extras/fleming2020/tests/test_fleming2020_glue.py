@@ -3,6 +3,7 @@
 """Fast checks for the Fleming 2020 glue. Tests that need the fetched code skip without it."""
 import hashlib
 import importlib
+import json
 import re
 import subprocess
 import sys
@@ -29,7 +30,7 @@ def test_panels_stays_stdlib_only():
     # the panel entry runs inside pawtrace (core env): no NEURON, PyNN, scipy or upstream modules
     src = (HERE / "panels.py").read_text()
     imports = set(re.findall(r"^\s*(?:from|import)\s+([\w.]+)", src, re.M))
-    assert imports <= {"__future__", "json", "os", "subprocess", "pathlib"}, imports
+    assert imports <= {"__future__", "json", "os", "signal", "subprocess", "pathlib"}, imports
 
 
 def test_pin_is_a_full_commit_on_the_authors_repo():
@@ -82,9 +83,62 @@ def test_panel_settings_refuse_what_the_code_cannot_do():
                                                                   "pulse_width_us": 60}, "dt_ms": 0.01, "warmup_s": 6})
     assert ok["dbs_mA"] == 2.5 and ok["beta_drive"] == "constant"
     for bad in ({"healthy": "anything"}, {"network": "healthy"}, {"dt_ms": 0.025},
-                {"dbs_on": {"amplitude_mA": 2.5, "frequency_Hz": 100, "pulse_width_us": 60}}):
+                {"dbs_on": {"amplitude_mA": 2.5, "frequency_Hz": 100, "pulse_width_us": 60}},
+                {"dbs_on": {"amplitude_mA": 3.5}}, {"dbs_on": {"amplitude_mA": -1}},
+                {"beta_drive": "bursts:11"}, {"beta_drive": "noise"}):
         with pytest.raises(ValueError):
             panels._settings(bad)
+
+
+def test_runner_and_panels_agree_on_limits():
+    import runner
+    from extras.fleming2020 import panels
+    assert (panels.MAX_DBS_MA, panels.BETA_DRIVES) == (runner.MAX_DBS_MA, runner.BETA_DRIVES)
+    runner.check_settings(3.0, "bursts:10")
+    for amp, drive in ((3.01, "constant"), (2.5, "bursts:0")):
+        with pytest.raises(ValueError):
+            runner.check_settings(amp, drive)
+
+
+def test_patch_content_is_part_of_the_cache_keys(tmp_path, monkeypatch):
+    import runner
+    before = (fetch.patch_digest(), runner._key(seed=0))
+    p = tmp_path / "0001-runnable-dbs-off.patch"  # same name, different bytes
+    p.write_bytes((fetch.PATCHES / p.name).read_bytes() + b"\n")
+    monkeypatch.setattr(fetch, "PATCHES", tmp_path)
+    assert fetch.patch_digest() != before[0]
+    assert runner._key(seed=0) != before[1]
+    assert not fetch.patches_current()
+
+
+def test_pair_reuses_only_a_matching_identity(tmp_path, monkeypatch):
+    import runner
+
+    def no_sim(*a, **k):
+        raise AssertionError("simulated")
+    monkeypatch.setattr(runner, "steady_state", no_sim)
+    ident = runner.identity(0, 0, 4800.0, 2.5, "constant")
+    saved = {"identity": ident, "psd": dict(runner.PSD), "conditions": {}}
+    (tmp_path / "result.json").write_text(json.dumps(saved))
+    assert runner.pair(tmp_path, 0, 4800.0, 2.5, reuse=True) == saved
+    for stale in ({**ident, "patches_sha256": "old"}, {**ident, "runner_sha256": "old"}, None):
+        (tmp_path / "result.json").write_text(json.dumps({**saved, "identity": stale}))
+        with pytest.raises(AssertionError, match="simulated"):
+            runner.pair(tmp_path, 0, 4800.0, 2.5, reuse=True)
+
+
+def test_timeout_kills_the_whole_child_tree(tmp_path):
+    import runner
+    pidfile = tmp_path / "pids"
+    # each child starts a grandchild (like `run` -> the model process), then waits
+    cmd = ["sh", "-c", f'sleep 60 & echo $! >> {pidfile}; echo $$ >> {pidfile}; wait']
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner._run_children({"a": cmd, "b": cmd}, parallel=True, timeout_s=1.0)
+    pids = [int(x) for x in pidfile.read_text().split()]
+    assert len(pids) == 4
+    for pid in pids:  # all gone (or zombies awaiting their dead parent's reaper)
+        state = Path(f"/proc/{pid}/stat")
+        assert not state.exists() or state.read_text().split()[2] == "Z", pid
 
 
 def test_core_isolation_still_holds():

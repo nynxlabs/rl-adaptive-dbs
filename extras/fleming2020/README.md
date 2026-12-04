@@ -37,7 +37,8 @@ bash extras/fleming2020/install.sh
 `install.sh` does five things:
 
 1. `fetch.py` clones the pinned commit into `.upstream/`, checks the commit and the LICENSE hash,
-   and applies `patches/`.
+   and applies `patches/`. It records a hash of the patches it applied, so after a patch changes
+   it re-applies them to a checkout already at the pin (`runner.py --check` flags the gap until then).
 2. `uv sync` builds this folder's own environment, `.venv/`.
 3. It copies the authors' `Updated_PyNN_Files` over the installed PyNN, as their readme says
    (step 1 of "Model Setup").
@@ -71,7 +72,9 @@ fetch. It changes 2 files and about 15 lines, and every default stays as the aut
   changed the live write calls, not the ones inside commented-out blocks.
 - **Controller** (`FLEMING_CONTROLLER=constant`, `FLEMING_CONSTANT_AMPLITUDE`). The script hard-codes
   the PI controller. Its own commented-out `Constant_Controller` line is how you choose a fixed
-  amplitude: 0 mA gives DBS off, 2.5 mA gives open-loop DBS.
+  amplitude: 0 mA gives DBS off, 2.5 mA gives open-loop DBS. That controller clips its output to
+  0–3 mA, so the runner and the panel refuse amplitudes outside that range, and every run checks
+  the amplitude the controller actually delivered against the one asked for.
 - **Runtime** (`FLEMING_RUNTIME_MS`, default 32000) and **modulation files** (`FLEMING_BURST_TIMES`,
   `FLEMING_BURST_LEVELS`, default `burst_*_1.txt`).
 - **`np.load(..., allow_pickle=True)`** for `Striatal_Spike_Times.npy`, which is a pickled object
@@ -139,9 +142,17 @@ in `result.json` and in the series metadata. The paper doesn't state its estimat
 
 Entry: `extras.fleming2020.panels:beta_healthy_pd`, for the panel
 `.pawtrace/papers/fleming2020/panels/beta-healthy-pd.yaml` (in our private pawtrace project). It runs in the core env and uses only the
-standard library. It calls `runner.py pair` in `.venv` and reuses a finished run folder
-(`runs/fleming2020/beta-healthy-pd/seed<k>-ss<s>-<runtime>ms-constant-2.5mA/`, steady state in
-`steady-state-ss<s>/`).
+standard library. It calls `runner.py pair --reuse` in `.venv` (run folder
+`runs/fleming2020/beta-healthy-pd/seed<k>-ss<s>-<runtime>ms-constant-2.5mA/`, steady state in
+`steady-state-ss<s>/`). The runner reuses a saved pair only when its `identity` matches: upstream
+commit, patch hashes, `runner.py` and `_boot.py` hashes, seeds, runtime, amplitude and beta drive.
+If only the PSD settings differ it re-analyses the saved `raw.npz` instead of simulating. A steady
+state is reused on the same terms (commit, patch and boot hashes, seed).
+
+`timeout_s` caps each simulation process (the runner passes it down). The runner starts each
+simulation in its own process group and kills those groups on a timeout, an error or SIGTERM.
+The panel entry runs the runner in a process group of its own and stops it (SIGTERM, then SIGKILL)
+if the whole pair overruns, so nothing is left running.
 
 | Series | What |
 |---|---|
@@ -153,8 +164,8 @@ Both series share one grid. `psd_healthy` is never returned: see the next sectio
 Config keys the entry accepts:
 
 - `network`: must be `parkinsonian`.
-- `beta_drive`: `constant` or `bursts:<k>`.
-- `dbs_on.amplitude_mA`: free.
+- `beta_drive`: `constant` or `bursts:1`…`bursts:10` (checked before anything runs).
+- `dbs_on.amplitude_mA`: 0–3 mA (the constant controller's range).
 - Fixed by the scripts; any other value is refused: `dbs_on.frequency_Hz` 130,
   `dbs_on.pulse_width_us` 60, `dt_ms` 0.01, `warmup_s` 6.
 - Ours: `runtime_ms` (4800), `ss_seed` (`null` = one steady state per seed, seeded with it), `psd` (overrides),
