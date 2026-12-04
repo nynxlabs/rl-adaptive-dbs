@@ -150,9 +150,10 @@ If only the PSD settings differ it re-analyses the saved `raw.npz` instead of si
 state is reused on the same terms (commit, patch and boot hashes, seed).
 
 `timeout_s` caps each simulation process (the runner passes it down). The runner starts each
-simulation in its own process group and kills those groups on a timeout, an error or SIGTERM.
-The panel entry runs the runner in a process group of its own and stops it (SIGTERM, then SIGKILL)
-if the whole pair overruns, so nothing is left running.
+simulation in its own process group and kills those groups on a timeout, an error, SIGTERM or
+SIGHUP. The panel entry stops the runner (SIGTERM, then SIGKILL) if the whole pair overruns, so
+nothing is left running. The runner refuses to simulate while `patches/` differs from what
+`install.sh` applied, so a result is never stamped with patches it didn't run.
 
 | Series | What |
 |---|---|

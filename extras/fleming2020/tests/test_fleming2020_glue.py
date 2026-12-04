@@ -109,6 +109,10 @@ def test_patch_content_is_part_of_the_cache_keys(tmp_path, monkeypatch):
     assert fetch.patch_digest() != before[0]
     assert runner._key(seed=0) != before[1]
     assert not fetch.patches_current()
+    with pytest.raises(RuntimeError, match="install.sh"):  # never simulate under a stale patch
+        runner.pair(tmp_path, 0, 4800.0, 2.5)
+    with pytest.raises(RuntimeError, match="install.sh"):
+        runner.steady_state(tmp_path / "ss", seed=0)
 
 
 def test_pair_reuses_only_a_matching_identity(tmp_path, monkeypatch):
@@ -117,6 +121,7 @@ def test_pair_reuses_only_a_matching_identity(tmp_path, monkeypatch):
     def no_sim(*a, **k):
         raise AssertionError("simulated")
     monkeypatch.setattr(runner, "steady_state", no_sim)
+    monkeypatch.setattr(fetch, "patches_current", lambda: True)
     ident = runner.identity(0, 0, 4800.0, 2.5, "constant")
     saved = {"identity": ident, "psd": dict(runner.PSD), "conditions": {}}
     (tmp_path / "result.json").write_text(json.dumps(saved))
@@ -127,8 +132,9 @@ def test_pair_reuses_only_a_matching_identity(tmp_path, monkeypatch):
             runner.pair(tmp_path, 0, 4800.0, 2.5, reuse=True)
 
 
-def test_timeout_kills_the_whole_child_tree(tmp_path):
+def test_timeout_kills_the_whole_child_tree(tmp_path, monkeypatch):
     import runner
+    monkeypatch.setattr(runner, "ANALYSIS_MARGIN_S", 0.0)
     pidfile = tmp_path / "pids"
     # each child starts a grandchild (like `run` -> the model process), then waits
     cmd = ["sh", "-c", f'sleep 60 & echo $! >> {pidfile}; echo $$ >> {pidfile}; wait']

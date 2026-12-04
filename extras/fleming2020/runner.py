@@ -69,7 +69,7 @@ def check() -> list[str]:
     if not fetch.is_fetched():
         return [f"upstream not fetched at {fetch.COMMIT[:12]}: run install.sh"]
     if not fetch.patches_current():
-        problems.append("patches/ changed since they were applied: run install.sh (or fetch.py)")
+        problems.append("patches/ changed since they were applied: run install.sh")
     if not (UPSTREAM / "x86_64" / ".libs" / "libnrnmech.so").exists():
         problems.append("model mechanisms not compiled: run install.sh")
     try:
@@ -118,6 +118,13 @@ def _key(**extra) -> dict:
     return {"commit": fetch.COMMIT, "patches_sha256": fetch.patch_digest(), "boot_sha256": _sha256(BOOT), **extra}
 
 
+def require_current_patches() -> None:
+    """Cache keys hash patches/ as it is now, so refuse to simulate unless .upstream/ holds exactly
+    those patches; otherwise old-patch output would be stamped with the new patches' hash."""
+    if not fetch.patches_current():
+        raise RuntimeError("patches/ changed since they were applied to .upstream/: run install.sh")
+
+
 def check_settings(dbs_mA: float, beta_drive: str) -> None:
     """Refuse what the patched script can't run as asked, before any simulation starts."""
     if not 0.0 <= float(dbs_mA) <= MAX_DBS_MA:
@@ -129,11 +136,15 @@ def check_settings(dbs_mA: float, beta_drive: str) -> None:
 # -- runs --------------------------------------------------------------------------------------
 def steady_state(out: Path, seed: int = 0, timeout_s: float | None = None) -> Path:
     """The authors' steady-state run (6 s, constant beta-level bias, no DBS) -> out/steady_state.bin."""
-    out = workdir(out)
+    out = Path(out)
     ss, stamp = out / "steady_state.bin", out / "steady_state.json"
     key = _key(seed=int(seed))
     if ss.exists() and stamp.exists() and json.loads(stamp.read_text()).get("key") == key:
         return ss
+    require_current_patches()
+    workdir(out)
+    ss.unlink(missing_ok=True)  # a run that writes nothing must not pass on the old file
+    stamp.unlink(missing_ok=True)
     wall = _run_script(SS_SCRIPT, out, seed, {}, out / "steady_state.log", timeout_s)
     if not ss.exists():
         raise RuntimeError(f"{SS_SCRIPT} finished but wrote no steady_state.bin in {out}")
@@ -149,6 +160,7 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
         beta_drive: str = "constant", timeout_s: float | None = None) -> dict:
     """One run from the steady state with constant-amplitude DBS (0 = DBS off); raw outputs."""
     check_settings(dbs_mA, beta_drive)
+    require_current_patches()
     out = workdir(out)
     shutil.copyfile(steady, out / "steady_state.bin")
     env = {"FLEMING_CONTROLLER": "constant", "FLEMING_CONSTANT_AMPLITUDE": repr(float(dbs_mA)),
@@ -252,20 +264,27 @@ def identity(seed: int, ss_seed: int, runtime_ms: float, dbs_mA: float, beta_dri
             "runtime_ms": float(runtime_ms), "dbs_mA": float(dbs_mA), "beta_drive": beta_drive}
 
 
+# Each `run` child caps its own simulation at timeout_s; the PSD and file writes come after, so
+# the wait on the child allows this much more before it's killed.
+ANALYSIS_MARGIN_S = 300.0
+
+
 def _run_children(cmds: dict, parallel: bool, timeout_s: float | None) -> dict:
     """Run ``runner.py run`` children, each in its own process group (it holds the model process),
-    and kill every group still alive on a timeout, an error or SIGTERM: no orphaned simulations."""
+    and kill every group still alive on a timeout, an error or a signal: no orphaned simulations."""
     procs: dict = {}
+    cap = None if timeout_s is None else float(timeout_s) + ANALYSIS_MARGIN_S
     try:
         if parallel:
-            procs = {c: subprocess.Popen(cmd, start_new_session=True) for c, cmd in cmds.items()}
-            deadline = None if timeout_s is None else time.monotonic() + float(timeout_s)
+            for c, cmd in cmds.items():  # one at a time, so a failed second spawn still cleans up the first
+                procs[c] = subprocess.Popen(cmd, start_new_session=True)
+            deadline = None if cap is None else time.monotonic() + cap
             return {c: p.wait(timeout=None if deadline is None else max(0.0, deadline - time.monotonic()))
                     for c, p in procs.items()}
         codes = {}
         for c, cmd in cmds.items():
             procs[c] = subprocess.Popen(cmd, start_new_session=True)
-            codes[c] = procs[c].wait(timeout=timeout_s)
+            codes[c] = procs[c].wait(timeout=cap)
         return codes
     finally:
         for p in procs.values():
@@ -297,6 +316,7 @@ def pair(out: Path, seed: int = 0, runtime_ms: float = 32000.0, dbs_mA: float = 
         r = json.loads(saved.read_text())
         if r.get("identity") == ident:
             return r if r.get("psd") == psd_eff else reanalyse(out, psd_over or {})
+    require_current_patches()  # a matching identity was made under current patches; new runs must be too
     ss_dir = Path(ss_dir) if ss_dir else out / "steady_state"
     ss = steady_state(ss_dir, seed=ss_seed, timeout_s=timeout_s)
     conds = {"dbs_off": 0.0, "dbs_on": float(dbs_mA)}
@@ -340,12 +360,15 @@ def reanalyse(out: Path, psd_over: dict) -> dict:
     return result
 
 
-def _exit_on_sigterm(signum, frame):
-    raise SystemExit(128 + signum)  # unwinds through _run_children's cleanup
+def _exit_on_signal(signum, frame):
+    raise SystemExit(128 + signum)  # unwinds through _run_children's / subprocess.run's cleanup
 
 
 def main(argv: list[str]) -> int:
-    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    # SIGTERM from a caller or a timeout, SIGHUP from a closed terminal: the `run` children sit in
+    # their own process groups, so this process has to stop them on its way out
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _exit_on_signal)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true")
     sub = ap.add_subparsers(dest="cmd")

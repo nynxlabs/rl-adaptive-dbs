@@ -70,11 +70,11 @@ def _settings(config: dict) -> dict:
 
 
 def _stop(proc: subprocess.Popen) -> None:
-    """Stop the runner and everything under it: SIGTERM to its process group (the runner kills
-    its children's groups as it exits), then SIGKILL after a grace period."""
+    """Stop the runner: SIGTERM (it kills its simulations' process groups as it exits), then
+    SIGKILL after a grace period."""
     for sig, wait in ((signal.SIGTERM, STOP_GRACE_S), (signal.SIGKILL, None)):
         try:
-            os.killpg(proc.pid, sig)
+            proc.send_signal(sig)
         except ProcessLookupError:
             return
         try:
@@ -103,11 +103,12 @@ def run_pair(config: dict, seed: int) -> dict:
     if cfg["reuse"]:
         cmd.append("--reuse")  # the runner checks the saved pair's identity (code, patches, settings)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV"))}
-    # steady state, then the two runs side by side; each capped at timeout_s by the runner, and the
-    # whole tree in its own process group so a timeout here leaves nothing running
-    proc = subprocess.Popen(cmd, env=env, start_new_session=True)
+    # steady state, then the two runs side by side, each capped at timeout_s by the runner. The
+    # runner stays in our process group, so signals sent to the group (a closed terminal, `timeout`
+    # around pawtrace) reach it too, and it stops its simulations on the way out.
+    proc = subprocess.Popen(cmd, env=env)
     try:
-        code = proc.wait(timeout=2 * float(cfg["timeout_s"]) + 120)
+        code = proc.wait(timeout=2 * float(cfg["timeout_s"]) + 600)
     except BaseException:
         _stop(proc)
         raise
