@@ -99,9 +99,14 @@ class DualThreshold:
                     raise ValueError(f"mode='amplitude' needs {n}")
             if not amp_min <= amp_max:
                 raise ValueError("amp_min must be <= amp_max")
+            if ramp_up_per_s < 0 or ramp_down_per_s < 0:
+                raise ValueError("ramp rates must be >= 0")
+            amp_start = amp_min if amp_start is None else amp_start
+            if not amp_min <= amp_start <= amp_max:
+                raise ValueError("amp_start must lie in [amp_min, amp_max]")
             self.amp_min, self.amp_max = amp_min, amp_max
             self.ramp_up, self.ramp_down = ramp_up_per_s, ramp_down_per_s
-            self.amp_start = amp_min if amp_start is None else amp_start
+            self.amp_start = amp_start
             params |= {StimParam.AMPLITUDE}
             ranges[StimParam.AMPLITUDE] = (amp_min, amp_max)
         elif mode != "on_off":

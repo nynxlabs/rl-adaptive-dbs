@@ -135,6 +135,13 @@ def test_threshold_needs_reflect_settings():
         DualThreshold(BETA, 0.4, 0.6, mode="amplitude", amp_min=0, amp_max=1)  # no ramps
     with pytest.raises(ValueError):
         DualThreshold(BETA, 0.6, 0.4, mode="on_off")
+    amp = dict(mode="amplitude", amp_min=0.5, amp_max=4.0, ramp_up_per_s=5.0, ramp_down_per_s=2.0)
+    for bad in (0.4, 4.1):
+        with pytest.raises(ValueError, match="amp_start"):
+            DualThreshold(BETA, 0.4, 0.6, amp_start=bad, **amp)
+    with pytest.raises(ValueError, match="ramp"):
+        DualThreshold(BETA, 0.4, 0.6, **{**amp, "ramp_down_per_s": -1.0})
+    assert DualThreshold(BETA, 0.4, 0.6, amp_start=4.0, **amp).amp == 4.0
 
 
 # ---------------------------------------------------------------- P / PI
