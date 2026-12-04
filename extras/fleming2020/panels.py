@@ -6,7 +6,7 @@ This module runs in the core environment (stdlib only) and never imports NEURON,
 authors' code: it calls ``runner.py`` in the extra's own environment (``.venv``, made by
 install.sh) as a subprocess and reads back the JSON it writes.
 
-Panel: ``papers/fleming2020/panels/beta-healthy-pd.yaml``,
+Panel: ``.pawtrace/papers/fleming2020/panels/beta-healthy-pd.yaml`` (our private pawtrace project),
 ``run.entry: extras.fleming2020.panels:beta_healthy_pd``.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ FIXED = {"dt_ms": 0.01, "warmup_s": 6.0, "dbs_frequency_Hz": 130.0, "dbs_pulse_w
 
 # Our run settings (a panel's run.configs may override them under these names)
 DEFAULTS = {
-    # The authors' DBS script runs 32 s from the steady state. On nynxbox the model runs at about
+    # The authors' DBS script runs 32 s from the steady state. On our workstation the model runs at about
     # 0.23 s of wall time per simulated ms (the 6 s steady state took 1371 s), so 32 s would take
     # over 2 h per run. Two runs side by side go at about 0.29 s/ms each, so we run 4.8 s to keep a
     # DBS off + on pair under a 30 min job (DBS starts at 2.02 s; the PSD uses 2.1 s to the end).
@@ -73,8 +73,7 @@ def run_pair(config: dict, seed: int) -> dict:
         if all(r["psd"].get(k) == v for k, v in cfg["psd"].items()):
             return r
     if not VENV_PY.exists():
-        raise RuntimeError("Fleming 2020 module not installed: run `bash extras/fleming2020/install.sh` "
-                           "(through `heavy` on nynxbox)")
+        raise RuntimeError("Fleming 2020 module not installed: run `bash extras/fleming2020/install.sh`")
     cmd = [str(VENV_PY), "-I", str(RUNNER), "pair", "--out", str(out), "--seed", str(int(seed)),
            "--runtime-ms", repr(float(cfg["runtime_ms"])), "--dbs-mA", repr(cfg["dbs_mA"]),
            "--beta-drive", cfg["beta_drive"], "--psd", json.dumps(cfg["psd"]),

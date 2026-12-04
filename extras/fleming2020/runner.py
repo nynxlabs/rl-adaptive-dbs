@@ -226,7 +226,7 @@ def pair(out: Path, seed: int = 0, runtime_ms: float = 32000.0, dbs_mA: float = 
     """Steady state, then DBS off and DBS on from it (same seed); spectra + summary -> out/result.json.
 
     ``ss_seed`` seeds the steady-state run (default: ``seed``); ``ss_dir`` lets several seeds share
-    one steady state (it's the slow part: about 20 min of a 6 s run on nynxbox).
+    one steady state (it's the slow part: about 20 min of a 6 s run on our workstation).
     """
     out = Path(out)
     ss_seed = seed if ss_seed is None else ss_seed

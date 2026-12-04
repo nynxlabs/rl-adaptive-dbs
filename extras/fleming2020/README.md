@@ -30,8 +30,8 @@ LICENSE.
 ## Install
 
 ```bash
-# on nynxbox, through heavy (the solver install and nrnivmodl load the CPU)
-heavy timeout 1800 bash extras/fleming2020/install.sh
+# loads the CPU for a while (solver installs and nrnivmodl); run it at low priority if you share the machine
+bash extras/fleming2020/install.sh
 ```
 
 `install.sh` does five things:
@@ -88,8 +88,8 @@ script's own `rngseed=3695` and the connectivity files stay fixed.
 
 ```bash
 PY=extras/fleming2020/.venv/bin/python
-heavy timeout 1800 $PY -I extras/fleming2020/runner.py steady-state --seed 0 --out runs/fleming2020/ss0
-heavy timeout 1800 $PY -I extras/fleming2020/runner.py pair --seed 0 --ss-dir runs/fleming2020/ss0 --out runs/fleming2020/seed0 --runtime-ms 4800
+timeout 1800 $PY -I extras/fleming2020/runner.py steady-state --seed 0 --out runs/fleming2020/ss0
+timeout 1800 $PY -I extras/fleming2020/runner.py pair --seed 0 --ss-dir runs/fleming2020/ss0 --out runs/fleming2020/seed0 --runtime-ms 4800
 ```
 
 `pair` does three things:
@@ -103,7 +103,7 @@ heavy timeout 1800 $PY -I extras/fleming2020/runner.py pair --seed 0 --ss-dir ru
 DBS starts at the first controller call, 2.02 s after the steady state. Each run gets a work folder
 of symlinks to `.upstream/`. Run output goes under the repo's `runs/` (gitignored).
 
-**Cost on nynxbox.** The model is slow at the authors' `dt = 0.01 ms`:
+**Cost on our workstation.** The model is slow at the authors' `dt = 0.01 ms`:
 
 - The 6 s steady state took **1371 s** alone, about 0.23 s of wall time per simulated ms.
 - In the DBS script two runs side by side go at about 0.29 s/ms each. Four at once went at about
@@ -138,7 +138,7 @@ in `result.json` and in the series metadata. The paper doesn't state its estimat
 ## pawtrace panel
 
 Entry: `extras.fleming2020.panels:beta_healthy_pd`, for the panel
-`papers/fleming2020/panels/beta-healthy-pd.yaml`. It runs in the core env and uses only the
+`.pawtrace/papers/fleming2020/panels/beta-healthy-pd.yaml` (in our private pawtrace project). It runs in the core env and uses only the
 standard library. It calls `runner.py pair` in `.venv` and reuses a finished run folder
 (`runs/fleming2020/beta-healthy-pd/seed<k>-ss<s>-<runtime>ms-constant-2.5mA/`, steady state in
 `steady-state-ss<s>/`).
@@ -177,7 +177,7 @@ So `panels.beta_healthy_pd` refuses a `healthy` config.
 
 ## Results
 
-These are from nynxbox on 2026-11-06, with the panel's `paper_only` config: one steady state
+These are from our workstation on 2026-11-06, with the panel's `paper_only` config: one steady state
 (seed 0, 1371 s), then DBS off and DBS on side by side, 4.8 s each (1680 s per run). The PSDs are in V²/Hz and use the 2.7 s after DBS onset.
 
 | | seed 0 |
@@ -191,7 +191,7 @@ These are from nynxbox on 2026-11-06, with the panel's `paper_only` config: one 
 
 Seed 1 from the same seed-0 steady state was bit-identical (see "Seeds must enter the steady
 state" above), so we have **one independent seed**. More seeds need their own steady states:
-about 23 min plus 28 min each on nynxbox.
+about 23 min plus 28 min each on our workstation.
 
 What the paper reports, for comparison:
 
