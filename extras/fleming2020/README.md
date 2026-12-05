@@ -212,11 +212,11 @@ What the paper reports, for comparison:
 - In Fig. 2C, the normalized 22-30 Hz power at 2.5 mA is about 0.07-0.09 (the panel's by-eye
   reading).
 
-**pawtrace.** `pawtrace run beta-healthy-pd` calls this entry and reads both series. Every gate
-built on a `ratio` metric comes out `None`. pawtrace's `ratio` op returns NaN when the
-denominator is below `eps = 1e-12`, and these PSDs are around 1e-15 to 1e-13 V²/Hz. With `eps: 0`
-on the ratio metrics (evaluated in memory with pawtrace's own `evaluate`), all **6/6 required
-gates pass** for seed 0. The fix belongs in the panel YAML, not here.
+**pawtrace.** `pawtrace run beta-healthy-pd` calls this entry and reads both series. These PSDs
+are around 1e-15 to 1e-13 V²/Hz. pawtrace before 77d6621 treated any ratio denominator below
+1e-12 as missing, so every ratio gate came out `None`. Since 77d6621 (our pin), zero is judged
+only as exact zero or relative to the values' own size, and the saved seed-0 run passes all
+**6/6 required gates**.
 
 **LFP scale.** The code computes the LFP in mV: it sums synaptic currents in nA divided by
 distances in m, times 1e-6. Its PSD in **mV²/Hz** (9.5e-8 at the peak) matches the magnitude on
