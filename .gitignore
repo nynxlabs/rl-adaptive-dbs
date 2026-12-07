@@ -12,10 +12,10 @@ logs/
 artifacts/
 .env
 # our pawtrace project (pawtrace.yaml, papers/: specs, ledgers, gates) — its own private repo,
-# nynxlabs/rl-adaptive-dbs.pawtrace, cloned here; paper PDFs stay local inside it
-.pawtrace/
-# agent notes are private: AGENTS.md is a local symlink into master's vault
-# (research/rl-adaptive-dbs-testbed/AGENTS.md), never committed here
+# nynxlabs/rl-adaptive-dbs.pawtrace; paper PDFs stay local inside it. A folder in a worktree, a
+# symlink in a checkout whose clone lives elsewhere, so no trailing slash (that matches folders only)
+.pawtrace
+# agent notes are private: AGENTS.md is a local symlink into master's vault, never committed here
 AGENTS.md
 # extras: fetched upstream code (never committed), its builds, and run outputs
 extras/*/.upstream/
