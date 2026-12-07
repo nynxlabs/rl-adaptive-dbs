@@ -257,6 +257,25 @@ components:
     rights: {license: arXiv-nonexclusive, ai_tools: allowed}
     credit: "van Albada, Gray, Drysdale & Robinson (2009), J Theor Biol 257:664-688"
 
+  - id: controller.grado2018
+    name: Bayesian adaptive dual controller (Grado, Johnson & Netoff 2018)
+    kind: controller
+    mode: own
+    license: Apache-2.0
+    path: controllers/parkinsons/adc/
+    spec: grado2018
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Method: Grado, Johnson & Netoff (2018), PLoS Comput Biol 14(12):e1006606 (CC BY 4.0). Our implementation, written from the paper; adapters/grado2018.py runs it on the van Albada plant."
+
+  - id: code.modeldb247310
+    name: Grado et al. ModelDB code (model 247310)
+    kind: code
+    mode: excluded
+    license: none
+    source: https://modeldb.science/247310
+    credit: Grado, Johnson & Netoff
+    until: the rights holders grant use in writing
+
   - id: code.fleming2020
     name: Fleming, Dunn & Lowery 2020 model code
     kind: code
@@ -311,7 +330,7 @@ components:
     credit: NeuralEnsemble developers; python-quantities developers
 
   - id: dep.scipy
-    name: "SciPy (the core's optional `signal` extra, for the beta ARV readout and .mat datasets; 1.4.1 in extras/fleming2020)"
+    name: "SciPy (the core's optional `signal` and `bo` extras: the beta ARV readout and .mat datasets, the Grado 2018 optimizers; 1.4.1 in extras/fleming2020)"
     kind: library
     mode: linked
     license: BSD-3-Clause

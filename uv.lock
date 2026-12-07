@@ -623,6 +623,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+bo = [
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 rl = [
     { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -637,23 +641,24 @@ dev = [
     { name = "pawtrace", extra = ["extract"] },
     { name = "pytest" },
     { name = "pyyaml" },
-    { name = "rl-adaptive-dbs", extra = ["rl", "signal"] },
+    { name = "rl-adaptive-dbs", extra = ["bo", "rl", "signal"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
+    { name = "scipy", marker = "extra == 'bo'", specifier = ">=1.13" },
     { name = "scipy", marker = "extra == 'signal'", specifier = ">=1.13" },
     { name = "torch", marker = "extra == 'rl'", specifier = ">=2.9", index = "https://download.pytorch.org/whl/cpu" },
 ]
-provides-extras = ["rl", "signal"]
+provides-extras = ["rl", "signal", "bo"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pawtrace", extras = ["extract"], git = "https://github.com/nynxlabs/pawtrace?rev=cf31e86" },
     { name = "pytest", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "rl-adaptive-dbs", extras = ["rl"] },
+    { name = "rl-adaptive-dbs", extras = ["rl", "bo"] },
     { name = "rl-adaptive-dbs", extras = ["signal"] },
 ]
 

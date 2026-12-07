@@ -15,6 +15,8 @@ dependencies = [
 rl = ["torch>=2.9"]
 # signal processing for LFP readouts (adapters/beta_arv.py: Chebyshev band-pass, Welch PSD) and .mat datasets
 signal = ["scipy>=1.13"]
+# Bayesian optimization outer loop of the adaptive dual controller (Grado et al. 2018)
+bo = ["scipy>=1.13"]
 
 [dependency-groups]
 dev = [
@@ -24,7 +26,7 @@ dev = [
     "pawtrace[extract] @ git+https://github.com/nynxlabs/pawtrace@cf31e86",
     "pyyaml>=6.0.3",
     # the tests cover the RL controllers too
-    "rl-adaptive-dbs[rl]",
+    "rl-adaptive-dbs[rl,bo]",
     # and the signal readouts
     "rl-adaptive-dbs[signal]",
 ]
