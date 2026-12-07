@@ -111,7 +111,6 @@ class Stepper:
         self.script_bias = float(self.cortical[0]._cell.stim.amp)
         self.bias = self.script_bias
         self.drive = "high"
-        self._lfp_last = None    # last LFP sample sent (to check the chunk-boundary repeat)
         self._lfp = None         # this call's chunk
         self._ctx_off = 0        # cortical soma samples already counted
         self._ctx_prev = None    # each neuron's last counted sample (crossings across chunks)
@@ -161,17 +160,17 @@ class Stepper:
 
     # the script's hooks
     def lfp_chunk(self, chunk) -> None:
-        """The LFP piece the script appended at this call (its STN_LFP_1 - STN_LFP_2)."""
+        """The LFP piece the script appended at this call (its STN_LFP_1 - STN_LFP_2).
+
+        PyNN pads every chunk with a copy of its own last sample, and the first chunk also starts
+        with a placeholder (README § LFP time stretch): we drop both, so the samples sent sit at
+        i / fs_hz after the steady state, as runner.drop_boundary_repeats leaves them.
+        """
         x = np.asarray(chunk, dtype=float)
-        if self._lfp_last is None:
-            x = x[1:]  # the stream's leading placeholder (README § LFP time stretch)
-        elif x.size and x[0] == self._lfp_last:
-            x = x[1:]  # the chunk-boundary repeat
-        else:
-            self.fail("LFP chunk %d doesn't start with the previous chunk's last sample" % self.k)
+        if x.size < 2 or x[-1] != x[-2]:
+            self.fail("LFP chunk %d doesn't end with the padding copy of its last sample" % self.k)
+        x = x[1:-1] if self.k == 0 else x[:-1]
         self._lfp = x
-        if x.size:
-            self._lfp_last = float(x[-1])
 
     def cortical_rate(self) -> float:
         """Mean cortical soma spike rate (spikes/s per neuron) since the previous call."""

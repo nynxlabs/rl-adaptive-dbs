@@ -207,20 +207,21 @@ def test_slide_window_from_the_scripts_initial_layout():
 
 def _bare_stepper():
     s = stepper.Stepper.__new__(stepper.Stepper)
-    s.k, s._lfp_last, s._lfp, s.call0_ms, s.dt = 0, None, None, 8020.0, 0.01
+    s.k, s._lfp, s.call0_ms, s.dt = 0, None, 8020.0, 0.01
     s.rec_interval_ms, s._ctx_off, s._ctx_prev = 0.5, 0, None
     s.fail = lambda message: (_ for _ in ()).throw(RuntimeError(message))
     return s
 
 
-def test_lfp_chunks_drop_the_placeholder_and_boundary_repeats():
+def test_lfp_chunks_drop_the_placeholder_and_the_padding():
     s = _bare_stepper()
-    s.lfp_chunk([0.0, 1.0, 2.0, 3.0])          # first chunk: leading placeholder
+    s.lfp_chunk([0.0, 1.0, 2.0, 3.0, 3.0])     # first chunk: placeholder, samples, padding copy
     assert s._lfp.tolist() == [1.0, 2.0, 3.0]
-    s.lfp_chunk([3.0, 4.0, 5.0])              # repeats the previous last sample
+    s.k = 1
+    s.lfp_chunk([4.0, 5.0, 5.0])
     assert s._lfp.tolist() == [4.0, 5.0]
     with pytest.raises(RuntimeError):
-        s.lfp_chunk([9.0, 6.0])               # no repeat: refused, never silently misaligned
+        s.lfp_chunk([6.0, 7.0])               # no padding: refused, never silently misaligned
 
 
 def test_delivered_reads_pulses_off_the_segment():
