@@ -211,7 +211,8 @@ class FlemingPlant:
     - ``max_duration_s``: how long after DBS onset the run may go (sets the script's runtime).
     - ``steady_state``: a steady-state file to use as is (no key check); default: per seed in
       ``ss_root`` (``runs/fleming2020/steady-states/ss<seed>``).
-    - ``bounded``: memory stays flat (stepper.py; the run is not bit-identical to an unbounded one).
+    - ``bounded``: memory stays flat (stepper.py; not guaranteed bit-identical to an unbounded run,
+      though it matched one sample for sample over 360 ms of DBS).
     - ``out``: the model's work folder (its log is ``out/model.log``).
     - Timeouts: ``startup_timeout_s`` to build the network, then ``timeout_s_per_sim_ms`` seconds
       of wall time per simulated ms (plus ``timeout_slack_s``) for every exchange.
