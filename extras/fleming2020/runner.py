@@ -180,6 +180,7 @@ def require_current_patches() -> None:
 
 
 SIM_DT_MS = 0.01            # the scripts' integration step
+DEFAULT_REC_INTERVAL_MS = 0.5  # the scripts' own LFP sampling (2 kHz)
 DBS_GRID_START_MS = 10.0    # the DBS signal's time grid starts 10 ms after the steady state
 
 
@@ -249,7 +250,7 @@ def _write_row(path: Path, values) -> None:
 
 def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float = 32000.0,
         beta_drive: str = "constant", timeout_s: float | None = None, schedule: dict | None = None,
-        rec_interval_ms: float = 0.5) -> dict:
+        rec_interval_ms: float = DEFAULT_REC_INTERVAL_MS) -> dict:
     """One run from the steady state with constant-amplitude DBS (0 = DBS off); raw outputs.
 
     With ``schedule`` the controller's train is replaced by the scheduled pulses (``dbs_mA`` must
@@ -261,6 +262,12 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
         if dbs_mA != 0.0:
             raise ValueError("a pulse schedule replaces the controller: run it with dbs_mA=0")
     check_rec_interval(rec_interval_ms)
+    if schedule is None and rec_interval_ms != DEFAULT_REC_INTERVAL_MS:
+        # the scripts design their beta filter (4th-order Chebyshev, b/a form) at the recording rate;
+        # at 10 kHz it's numerically unstable (beta estimates ~1e59). Only pulse runs, which ignore
+        # the controller, may change the rate.
+        raise ValueError(f"rec_interval_ms={rec_interval_ms}: only pulse-schedule runs may leave the scripts' "
+                         f"{DEFAULT_REC_INTERVAL_MS} ms (the controller's beta filter is unstable at other rates)")
     require_current_patches()
     out = workdir(out)
     shutil.copyfile(steady, out / "steady_state.bin")
@@ -284,6 +291,8 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
     wall = _run_script(DBS_SCRIPT, out, seed, env, out / "run.log", timeout_s)
     shutil.rmtree(res / "STN_Pop", ignore_errors=True)  # per-call soma voltages; unused, ~1600 files
     raw = {"wall_s": wall, **read_outputs(res)}
+    if rec_interval_ms != DEFAULT_REC_INTERVAL_MS:  # the beta filter is unstable here (see above): unused, drop it
+        raw["beta_arv"] = raw["beta_arv"] * float("nan")
     if schedule is not None:  # the patch prints how many GPe neurons the amplitude entrains
         import re
         m = re.search(r"Pulse schedule: (\d+) pulses, \S+ mA, (\d+) GPe neurons entrained", (out / "run.log").read_text())
@@ -550,7 +559,7 @@ def main(argv: list[str]) -> int:
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--steady-state", type=Path, required=True)
     r.add_argument("--schedule", type=json.loads, default=None, help="JSON pulse schedule (replaces the controller's train)")
-    r.add_argument("--rec-interval-ms", type=float, default=0.5)
+    r.add_argument("--rec-interval-ms", type=float, default=DEFAULT_REC_INTERVAL_MS)
     q = sub.add_parser("pulses", help="steady state, then one run playing a pulse schedule")
     q.add_argument("--out", type=Path, required=True)
     q.add_argument("--schedule", type=Path, required=True, help="JSON file: onsets_ms, amplitude_mA, phase1_ms, ...")

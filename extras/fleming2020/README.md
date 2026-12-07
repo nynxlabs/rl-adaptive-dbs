@@ -94,7 +94,10 @@ protocols other than a constant 130 Hz train (the DLEP panel below):
 
 - **LFP sampling** (`FLEMING_REC_INTERVAL_MS`, default 0.5). The recorders' interval, so the LFP can
   be sampled faster than 2 kHz. The runner only accepts multiples of the 0.01 ms step that divide
-  the 20 ms controller period (`runner.check_rec_interval`).
+  the 20 ms controller period (`runner.check_rec_interval`). Only pulse-schedule runs may change
+  it: the script designs its controller's beta filter (4th-order Chebyshev, b/a form) at the
+  recording rate, and at 10 kHz that filter is numerically unstable (beta estimates around 1e59).
+  Pulse runs ignore the controller, and the runner blanks their beta values.
 - **Pulse schedule** (`FLEMING_PULSE_SCHEDULE`, a JSON file: pulse onsets in ms after the steady
   state, amplitude, first phase, interphase gap, second phase and its amplitude ratio). It replaces
   the controller's train with the listed pulses, built the way the script builds its own: a cathodic
@@ -219,6 +222,10 @@ ringing at 250-530 Hz, decaying before the next 10 Hz pulse.
 - **Memory:** at 10 kHz the script's other recordings (the soma voltages of every population but
   the STN, which it clears at each controller call) build up for the whole run: about 1.1 GB more
   per process for the paper's 23 s protocol. pawtrace runs seeds one after another, so that fits.
+- **Speed:** about 0.24 s of wall time per simulated ms on a quiet nynxbox, the same at 2 kHz and
+  at 10 kHz (dec 7 2026: 2.1 s of scheduled pulses took 498 s at 10 kHz and 502 s at 2 kHz, load
+  about 3). On a saturated machine (load about 25, `heavy --no-queue` beside another job) the
+  same script ran more than 7x slower, so pulse runs go through the normal `heavy` queue.
 
 ## Healthy condition: what the authors' code offers
 

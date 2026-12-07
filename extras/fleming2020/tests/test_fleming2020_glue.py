@@ -155,6 +155,14 @@ def test_workdir_is_absolute_so_paths_survive_the_scripts_cwd(tmp_path, monkeypa
     assert out.is_absolute() and out == (tmp_path / "runs" / "x").resolve()
 
 
+def test_only_pulse_runs_may_change_the_recording_rate(tmp_path):
+    import runner
+    # refused before anything runs: the controller's beta filter is unstable away from 0.5 ms
+    with pytest.raises(ValueError, match="only pulse-schedule runs"):
+        runner.run(tmp_path / "x", tmp_path / "ss.bin", 0.0, rec_interval_ms=0.1)
+    assert not (tmp_path / "x").exists()
+
+
 def test_core_isolation_still_holds():
     sys.path.insert(0, str(ROOT / "tests"))
     try:
