@@ -103,12 +103,31 @@ def workdir(path: Path) -> Path:
 
 
 def _run_script(script: str, cwd: Path, seed: int, env: dict, log: Path, timeout_s: float | None) -> float:
-    # The model runs in-process in _boot.py (no children of its own), so subprocess.run's kill on
-    # timeout stops all of it.
+    """Run one of the authors' scripts; its output goes to ``log`` line by line as it's printed, each
+    line stamped with the seconds since start, so a long or killed run still shows how far it got."""
+    import threading
+
     t0 = time.time()
+    # The model runs in-process in _boot.py (no children of its own), so killing it stops all of it.
+    proc = subprocess.Popen([sys.executable, "-u", str(BOOT), str(int(seed)), script], cwd=cwd,
+                            env=dict(os.environ, **env, PYTHONUNBUFFERED="1"), stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace")
     with log.open("w") as fh:
-        proc = subprocess.run([sys.executable, str(BOOT), str(int(seed)), script], cwd=cwd,
-                              env=dict(os.environ, **env), stdout=fh, stderr=subprocess.STDOUT, timeout=timeout_s)
+        def copy() -> None:
+            for line in proc.stdout:
+                fh.write(f"[{time.time() - t0:9.1f}s] {line}")
+                fh.flush()
+        reader = threading.Thread(target=copy, daemon=True)
+        reader.start()
+        try:
+            proc.wait(timeout=timeout_s)
+        except BaseException:  # timeout, or a signal turned into SystemExit: never leave the model running
+            proc.kill()
+            proc.wait()
+            reader.join(timeout=5)
+            fh.write(f"[{time.time() - t0:9.1f}s] runner: killed ({'timeout' if timeout_s else 'stopped'})\n")
+            raise
+        reader.join()
     if proc.returncode != 0:
         tail = log.read_text().splitlines()[-20:]
         raise RuntimeError(f"{script} failed (exit {proc.returncode}) in {cwd}:\n" + "\n".join(tail))

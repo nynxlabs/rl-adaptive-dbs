@@ -318,3 +318,20 @@ def test_dlep_panel_refuses_unknown_config_keys():
     from extras.fleming2020 import dlep_panel
     with pytest.raises(ValueError, match="lf_pulse"):
         dlep_panel.schedule({"lf_pulse": 20})
+
+
+def test_script_output_is_streamed_with_timestamps_and_killed_on_timeout(tmp_path, monkeypatch):
+    import runner
+    boot = tmp_path / "boot.py"  # stands in for _boot.py: prints, then runs forever unless told not to
+    boot.write_text("import sys, time\nprint('step one')\nif sys.argv[2] == 'hang':\n    time.sleep(60)\nprint('done')\n")
+    monkeypatch.setattr(runner, "BOOT", boot)
+    log = tmp_path / "ok.log"
+    runner._run_script("fast", tmp_path, 0, {}, log, timeout_s=30)
+    lines = log.read_text().splitlines()
+    assert [l.split("] ", 1)[1] for l in lines] == ["step one", "done"]
+    assert all(l.startswith("[") and "s] " in l for l in lines)
+    log = tmp_path / "hang.log"
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner._run_script("hang", tmp_path, 0, {}, log, timeout_s=1.0)
+    text = log.read_text()
+    assert "step one" in text and "runner: killed" in text  # unbuffered: progress before the kill survives
