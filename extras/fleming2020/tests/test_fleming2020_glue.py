@@ -244,6 +244,26 @@ def test_drop_boundary_repeats_at_any_sampling_rate():
     assert n == len(chunks) - 1 and np.array_equal(fixed, true)
 
 
+def test_drop_boundary_repeats_fills_a_missing_start_with_nan():
+    np = pytest.importorskip("numpy")
+    import runner
+    # what a 10 kHz run gives: index 0 a placeholder, then the first real sample at 0.5 ms (the
+    # samples at 0.1-0.4 ms are missing), and a padding copy at the end of every 20 ms chunk
+    fs, missing = 10_000.0, 4
+    true = np.random.default_rng(2).normal(size=int(3.0 * fs))
+    rec = np.concatenate((true[:1], true[1 + missing:]))       # what the recorder holds
+    first, chunk = int(2020 * fs / 1000) - missing, int(20 * fs / 1000)
+    chunks, i = [rec[:first]], first
+    while i < rec.size:
+        chunks.append(np.concatenate(([rec[i - 1]], rec[i:i + chunk])))
+        i += chunk
+    fixed, n = runner.drop_boundary_repeats(np.concatenate(chunks), fs)
+    assert n == len(chunks) - 1 and fixed.size == true.size
+    assert np.isnan(fixed[1:1 + missing]).all()
+    keep = ~np.isnan(fixed)
+    assert np.array_equal(fixed[keep], true[keep])             # every real sample at its true time
+
+
 def test_rec_interval_must_fit_the_grids():
     import runner
     for ok in (0.1, 0.5, 0.01, 1.0):

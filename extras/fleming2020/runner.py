@@ -320,24 +320,39 @@ def read_outputs(res: Path) -> dict:
 
 
 def drop_boundary_repeats(lfp_mV, fs_hz: float = FS_HZ):
-    """Undo a time-base stretch in the DBS script's LFP: (lfp without the repeats, count dropped).
+    """Put the DBS script's LFP stream on a plain time base: (lfp, count of padding samples dropped).
 
-    The script builds STN_LFP chunk by chunk: at each controller call it reads the STN synaptic
-    currents recorded since the last call, then clears the recorder. Every chunk after the first
-    starts with the previous chunk's last sample again, so the stream holds one repeated sample per
-    20 ms call (41 samples per 40). Read at 2 kHz, that stretches time by 41/40 and pulls every
-    frequency down 2.5% (130 Hz shows at 127 Hz). We drop exactly those samples, after checking
-    each one equals its predecessor.
+    Returns an array whose sample ``i`` is at ``i / fs_hz`` after the steady state.
+
+    The script builds STN_LFP chunk by chunk. At each 20 ms controller call it reads the STN
+    synaptic currents recorded since the last call, then clears the recorder. PyNN pads every chunk
+    with a copy of its last sample (its length never matches the whole run's, see pyNN.neuron
+    recording ``_get_all_signals``), so the stream holds one extra sample per call (41 per 40 at
+    2 kHz). Read as is, that stretches time by 41/40 and pulls every frequency down 2.5%.
+
+    The stream also starts with a placeholder (0.0 at index 0), and its first real sample is 0.5 ms
+    after the steady state at any rate. At 2 kHz that's index 1, as it should be. At a faster rate,
+    the samples between 0 and 0.5 ms are missing: 4 at 10 kHz (dec 7 2026, found by matching a
+    10 kHz run sample for sample against the same run at 2 kHz). We find the first padding sample
+    from the data, check every later one sits exactly one chunk apart, drop them, and fill the
+    missing start with NaN, so every later sample keeps its true time.
     """
     import numpy as np
 
     x = np.asarray(lfp_mV, dtype=float)
     first = int(round(DBS_ONSET_AFTER_SS_MS * fs_hz / 1000.0))   # 4040 at 2 kHz: steady state -> first call
     step = int(round(CONTROLLER_TS_MS * fs_hz / 1000.0)) + 1      # 41 at 2 kHz
-    idx = np.arange(first, x.size, step)
-    if idx.size and not np.all(x[idx] == x[idx - 1]):
+    max_missing = int(round(0.5 * fs_hz / 1000.0)) - 1             # samples between 0 and 0.5 ms
+    for missing in range(max(max_missing, 0) + 1):
+        idx = np.arange(first - missing, x.size, step)
+        if idx.size and np.all(x[idx] == x[idx - 1]):
+            break
+    else:
         raise RuntimeError("LFP chunk boundaries don't hold the expected repeated samples")
-    return np.delete(x, idx), int(idx.size)
+    y = np.delete(x, idx)
+    if missing:
+        y = np.concatenate((y[:1], np.full(missing, np.nan), y[1:]))
+    return y, int(idx.size)
 
 
 def psd(lfp_mV, **over) -> dict:
