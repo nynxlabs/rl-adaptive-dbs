@@ -42,6 +42,7 @@ components:
     source: https://modeldb.science/206232
     credit: Kumaravelu, Brocker & Grill
     until: the rights holders grant use in writing
+    note: "Run privately (the maintainers, Dec 7 2026): we run the model on our own machines through a private Python port we never publish, and publish only numbers from those runs, credited as Kumaravelu, Brocker & Grill 2016, ModelDB 206232. Nothing derived from its code is in this repository."
 
   - id: plant.detorakis2015
     name: Detorakis 2015 delayed neural field STN-GPe plant

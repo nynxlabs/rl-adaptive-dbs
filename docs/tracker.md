@@ -12,6 +12,7 @@ paper's pawtrace spec (`.pawtrace/papers/<paper>/spec.yaml`, private), never her
 | Nguyen intake | 75 candidate items from the group's code and follow-up paper (9 where they disagree); waiting on Devin's review against ISCAS |
 | Mehregan intake | waiting on Devin's answers to a short interview |
 | Kumaravelu 2016 plant (clean-room, from the manuscript) | parked: the printed synapse strengths leave cortex and striatum silent; questions wait for the authors |
+| Kumaravelu 2016 model, run privately (the authors' model through a private port we never publish; numbers only, see `LICENSES.md`) | runs: the baselines and SEA-DBS pair with it and run end to end (smoke, Dec 7 2026); open gaps below. Next on it: Zhu et al. 2021's supervisory RBF controller (not started) |
 | Fleming 2020 circuit (the authors' GPL-3.0 code, linked, `extras/fleming2020/`) | in progress |
 | Fleming 2020 circuit as a closed-loop `Plant` (`extras/fleming2020/plant.py`, patch 0003) | done: amplitude control every 20 ms over a pipe to the authors' script, bounded memory (~1.1 GB at 130 s), cortical drive high/low; smoke on the real model passed (seed 0) |
 | Fleming, Orłowski, Lowery & Chaillet 2020 self-tuning controller (Table 2) | spec, ledger and audit done (clean room, 69 items, 8 questions for Devin); controller `controllers/parkinsons/baselines/self_tuning.py` and scenario runner `adapters/scenarios/fleming2020_selftuning.py` done with mock-plant tests; closed-loop plant `extras/fleming2020/plant.py` done; Table 2 runs (12 x 130 s, seed 0) running, results in a follow-up |
@@ -30,6 +31,29 @@ paper's pawtrace spec (`.pawtrace/papers/<paper>/spec.yaml`, private), never her
   never read Fleming's code: a fresh agent whose brief lists the code (and `extras/fleming2020/`)
   as off-limits, working only from the papers and `.pawtrace/papers/fleming2020/`. That's why notes about
   the code stay out of the paper-side spec and ledger.
+
+- **The private Kumaravelu port and the clean-room rebuild stay apart.** Any agent that has
+  worked on or read the private port (its code, its adapter, its run scripts) never writes
+  clean-room plant code (`plants/parkinsons/kumaravelu2016/`) or the `kumaravelu2016` spec and
+  ledger, the same as for the authors' code. Results from the private route are published as
+  numbers only, credited to Kumaravelu, Brocker & Grill 2016 (ModelDB 206232).
+
+## Kumaravelu 2016, private route: open gaps
+
+- **MATLAB parity not re-run.** The port's comparisons against the authors' MATLAB model need a
+  MATLAB bridge we don't have here yet. Its DBS current still matches a MATLAB export, and its
+  initial-condition draws still load, but spike-train parity hasn't been re-checked since the
+  port's config and result types were rebuilt inside it.
+- **Signal readout is a testbed convention.** The plant reports GPi beta power (13-35 Hz,
+  multitaper over a trailing 1 s window, sampled every 2 ms) and GPi rate. Each paper's own
+  readout (window, estimator, scale) comes from its spec before any run that counts, e.g.
+  SEA-DBS's `obs.psd_method`, still missing.
+- **Not exposed yet:** the model's thalamic Error Index (SMC drive), and DBS current units
+  beyond the model's own (amplitude is in the model's units, 300 at 0.3 ms by default).
+- **Cost.** About 8 s of wall time per simulated second on one core (about 16 s with the
+  machine loaded), plus a 1 s no-stimulation warmup at every reset. Long trainings (e.g.
+  SEA-DBS's 150 episodes per seed) want a saved warmed-up state per seed.
+- **First published numbers need a maintainer's ok**, like any push of substantive results here.
 
 ## Open questions and hypotheses
 

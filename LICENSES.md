@@ -25,6 +25,14 @@ credit its authors. Our own code is Apache-2.0, Copyright (c) 2026 nynxlabs LLC
   from, without copying their code or text.
 - **Excluded:** code with no license and no written permission stays out entirely, linked or
   not, until its rights holders grant use; then we follow what they grant.
+- **Excluded, run privately:** an excluded model may still be run on our own machines, from a
+  private copy we never publish, push or share, when the maintainers decide so for that model. Only
+  numbers from those runs are published (metrics and results tables), crediting the model's
+  authors. Nothing derived from its code enters this repository: no code, no adapter that
+  imports it, no data it generated beyond those numbers. Today this covers one model: the
+  Kumaravelu, Brocker & Grill 2016 network (ModelDB 206232), run through a private Python port
+  (the maintainers, Dec 7 2026). Our clean-room rebuild of that model is separate: whoever works on the
+  private copy never writes the rebuild or its spec.
 
 Papers are separate: what we may do with each paper (quote it, publish crops, give it to AI
 tools) is set in its pawtrace spec, which we keep separately; its license and AI-tools rule are
@@ -41,7 +49,7 @@ tests fail if this table is stale or a piece breaks the rules above.
 |---|---|---|---|---|---|
 | rl-adaptive-dbs (plants, controllers, adapters, baselines, recipes, tests) | code | own | Apache-2.0 |  | nynxlabs LLC · `.` |
 | Kumaravelu 2016 cortex-basal ganglia-thalamus plant (clean-room rebuild) | plant | own | Apache-2.0 (paper: publisher-copyright) | allowed | Model: Kumaravelu, Brocker & Grill (2016), J Comput Neurosci. Our implementation, written from the paper. · `plants/parkinsons/kumaravelu2016/` · Not on main yet. |
-| Kumaravelu et al. ModelDB code (model 206232) and its GitHub mirror | code | excluded | none |  | Kumaravelu, Brocker & Grill · `https://modeldb.science/206232` · until: the rights holders grant use in writing |
+| Kumaravelu et al. ModelDB code (model 206232) and its GitHub mirror | code | excluded | none |  | Kumaravelu, Brocker & Grill · `https://modeldb.science/206232` · until: the rights holders grant use in writing; Run privately (the maintainers, Dec 7 2026): we run the model on our own machines through a private Python port we never publish, and publish only numbers from those runs, credited as Kumaravelu, Brocker & Grill 2016, ModelDB 206232. Nothing derived from its code is in this repository. |
 | Detorakis 2015 delayed neural field STN-GPe plant | plant | own | Apache-2.0 (paper: CC-BY-4.0) | allowed | Model: Detorakis, Chaillet, Palfi & Senova (2015), Front Neurosci 9:237 (CC BY 4.0). Our implementation, written from the paper. · `plants/parkinsons/detorakis2015/` |
 | Proportional closed-loop field stimulation (Detorakis et al. 2015, Eq. 2, 5, 6) | controller | own | Apache-2.0 (paper: CC-BY-4.0) | allowed | Method: Detorakis, Chaillet, Palfi & Senova (2015), Front Neurosci 9:237 (CC BY 4.0). Our implementation, written from the paper; adapters/detorakis2015_panels.py runs its protocols. · `controllers/parkinsons/baselines/field_proportional.py` |
 | Detorakis et al. code (github gdetor/neuralfieldDBSmodel) | code | reference | BSD-3-Clause |  | Detorakis, Chaillet, Palfi & Senova · `https://github.com/gdetor/neuralfieldDBSmodel` · read only at commit 178b784 for gap facts (labelled code.* in the spec's ledger); treated as GPL since the paper says GPL, so nothing is copied or vendored, and running it would be a linked opt-in extra |
