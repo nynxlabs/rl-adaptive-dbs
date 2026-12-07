@@ -47,12 +47,19 @@ paper's pawtrace spec (`.pawtrace/papers/<paper>/spec.yaml`, private), never her
 - **Signal readout is a testbed convention.** The plant reports GPi beta power (13-35 Hz,
   multitaper over a trailing 1 s window, sampled every 2 ms) and GPi rate. Each paper's own
   readout (window, estimator, scale) comes from its spec before any run that counts, e.g.
-  SEA-DBS's `obs.psd_method`, still missing.
-- **Not exposed yet:** the model's thalamic Error Index (SMC drive), and DBS current units
-  beyond the model's own (amplitude is in the model's units, 300 at 0.3 ms by default).
-- **Cost.** About 8 s of wall time per simulated second on one core (about 16 s with the
-  machine loaded), plus a 1 s no-stimulation warmup at every reset. Long trainings (e.g.
-  SEA-DBS's 150 episodes per seed) want a saved warmed-up state per seed.
+  SEA-DBS's `obs.psd_method`, still missing. With the 1 s default window, a 60 ms SEA-DBS
+  episode barely moves the signal (smoke: on throughout the evaluation episode, GPi beta power
+  within 3% of a no-stimulation run on another seed), so SEA-DBS needs its own readout before any training that counts.
+- **Drives that restart each step:** the model's SMC drive (thalamic Error Index) and its
+  one-off cortical pulse are rebuilt from t = 0 on every integrate call, so the testbed refuses
+  them until they keep their phase across steps.
+- **DBS units:** amplitude is in the model's own current units (300 at 0.3 ms by default);
+  no conversion to physical units yet.
+- **Cost.** Stepped running takes about 8 s of wall time per simulated second on one core
+  with the machine quiet and about 24 s with it loaded (Dec 7 smoke); the 1 s no-stimulation
+  warmup at each reset is one long segment and costs about 3 s. How the stepped time splits
+  between per-step integrator overhead and the 500 Hz signal readout isn't profiled yet;
+  long trainings (SEA-DBS's 150 episodes per seed) need that first.
 - **First published numbers need a maintainer's ok**, like any push of substantive results here.
 
 ## Open questions and hypotheses
