@@ -62,7 +62,7 @@ def test_fetch_is_at_the_pin_with_gpl3_license():
 @needs_upstream
 def test_patches_are_applied_and_minimal():
     names = [p.name for p in fetch.patches()]
-    assert names == ["0001-runnable-dbs-off.patch", "0002-pulse-schedule.patch"]
+    assert names == ["0001-runnable-dbs-off.patch", "0002-pulse-schedule.patch", "0003-external-stepping.patch"]
     changed = subprocess.run(["git", "diff", "--name-only"], cwd=fetch.UPSTREAM, capture_output=True,
                              text=True, check=True).stdout.split()
     assert sorted(changed) == ["run_CBG_Model_Amplitude_Modulation_Controller.py", "run_CBG_Model_to_SS.py"]

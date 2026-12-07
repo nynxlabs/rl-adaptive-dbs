@@ -12,6 +12,7 @@ install.sh). The model is the authors' scripts in ``.upstream/``, patched only b
     python runner.py run --dbs-mA 0|2.5 --out DIR --steady-state FILE [--seed 0] [--runtime-ms 32000] [--timeout-s S]
     python runner.py pair --out DIR [--seed 0] [--runtime-ms 32000] [--dbs-mA 2.5] [--timeout-s S] [--reuse]
     python runner.py pulses --out DIR --schedule FILE [--seed 0] [--runtime-ms MS] [--rec-interval-ms 0.1] [--timeout-s S] [--reuse]
+    python runner.py step --out DIR --steady-state FILE --fds IN,OUT [--seed 0] [--runtime-ms MS] [--drive0 high] [--unbounded]
 
 ``pair`` = the authors' steady state (6 s), then DBS off and open-loop DBS from it, side by
 side, same seed. The network is the published (parkinsonian) one; the authors' code has no
@@ -24,6 +25,10 @@ uses the authors' beta-burst modulation signal ``burst_times_<k>/burst_level_<k>
 ``pulses`` = the steady state, then one run that plays a pulse schedule (a JSON file: onsets
 in ms after the steady state, amplitude, phase widths) instead of the controller's 130 Hz train
 (patches/0002-pulse-schedule.patch), with the LFP sampled every ``--rec-interval-ms``.
+
+``step`` = one run from a steady state whose controller is the caller: the model process (this
+process, after ``exec``) trades one JSON line per 20 ms controller call over the file descriptors
+``--fds`` (patches/0003-external-stepping.patch, stepper.py; plant.py is the caller's side).
 """
 from __future__ import annotations
 
@@ -226,6 +231,19 @@ def check_settings(dbs_mA: float, beta_drive: str) -> None:
         raise ValueError(f"beta_drive must be 'constant' or 'bursts:1'..'bursts:10', got {beta_drive!r}")
 
 
+DRIVES = ("high", "low")   # cortical drive levels (stepper.py maps them to bias currents)
+STEP_LABEL = "External_Controller"  # stepper.ExternalController.get_label()
+
+
+def check_drive(drive) -> None:
+    """'high', 'low', or a bias current in nA (0..1; calibration runs)."""
+    if drive in DRIVES:
+        return
+    if isinstance(drive, (int, float)) and not isinstance(drive, bool) and 0.0 <= float(drive) <= 1.0:
+        return
+    raise ValueError(f"drive must be 'high', 'low' or a bias in nA (0..1), got {drive!r}")
+
+
 # -- runs --------------------------------------------------------------------------------------
 def steady_state(out: Path, seed: int = 0, timeout_s: float | None = None) -> Path:
     """The authors' steady-state run (6 s, constant beta-level bias, no DBS) -> out/steady_state.bin."""
@@ -279,10 +297,7 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
         (out / "pulse_schedule.json").write_text(json.dumps(schedule))
         env["FLEMING_PULSE_SCHEDULE"] = str(out / "pulse_schedule.json")
     if beta_drive == "constant":
-        # all-zero modulation: the cortical bias stays at its beta level (the steady-state setting)
-        _write_row(out / "burst_times_constant.txt", [BURST_START_MS, BURST_START_MS + 100.0])
-        _write_row(out / "burst_level_constant.txt", [0.0, 0.0])
-        env["FLEMING_BURST_TIMES"], env["FLEMING_BURST_LEVELS"] = "burst_times_constant.txt", "burst_level_constant.txt"
+        _write_constant_drive(out, env)
     else:  # bursts:<k>, checked above
         k = beta_drive.split(":")[1]
         env["FLEMING_BURST_TIMES"], env["FLEMING_BURST_LEVELS"] = f"burst_times_{k}.txt", f"burst_level_{k}.txt"
@@ -304,6 +319,54 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
     if delivered != [float(dbs_mA)]:
         raise RuntimeError(f"asked for {dbs_mA} mA, the controller delivered {delivered}")
     return raw
+
+
+def _write_constant_drive(out: Path, env: dict) -> None:
+    """All-zero modulation: the cortical bias stays at its beta level (the steady-state setting)."""
+    _write_row(out / "burst_times_constant.txt", [BURST_START_MS, BURST_START_MS + 100.0])
+    _write_row(out / "burst_level_constant.txt", [0.0, 0.0])
+    env["FLEMING_BURST_TIMES"], env["FLEMING_BURST_LEVELS"] = "burst_times_constant.txt", "burst_level_constant.txt"
+
+
+def _parent_death_kills_me() -> None:
+    """Linux: SIGKILL this process when the process that started it dies (kept across exec), so a
+    caller killed without cleanup never leaves the model running for the rest of its warm-up."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        return
+
+
+def step(out: Path, steady: Path, fds: tuple, seed: int = 0, runtime_ms: float = 32000.0, drive0="high",
+         bounded: bool = True) -> None:
+    """Replace this process with the DBS script, stepped by the caller over ``fds`` (never returns).
+
+    ``fds`` = (fd the model reads commands from, fd it writes observations to), both inherited from
+    the caller. ``drive0`` holds from the steady state on (through the 2.02 s before the first call).
+    ``bounded`` sets FLEMING_BOUNDED_MEMORY (stepper.py): memory stays flat however long the run.
+    The model's own output goes to this process's stdout.
+    """
+    check_drive(drive0)
+    fd_in, fd_out = (int(x) for x in fds)
+    require_current_patches()
+    out = workdir(out)
+    shutil.copyfile(steady, out / "steady_state.bin")
+    env = {"FLEMING_STEP_FDS": f"{fd_in},{fd_out}", "FLEMING_STEP_DRIVE0": json.dumps(drive0),
+           "FLEMING_GLUE_DIR": str(HERE), "FLEMING_RUNTIME_MS": repr(float(runtime_ms)),
+           "FLEMING_OUTPUT_DIR": str(out / "output")}
+    if bounded:
+        env["FLEMING_BOUNDED_MEMORY"] = "1"
+    _write_constant_drive(out, env)
+    (out / "output" / "Controller_Simulations" / "Amp" / STEP_LABEL / "STN_Pop").mkdir(parents=True, exist_ok=True)
+    for fd in (fd_in, fd_out):
+        os.set_inheritable(fd, True)
+    os.chdir(out)
+    _parent_death_kills_me()
+    sys.stdout.flush()
+    os.execve(sys.executable, [sys.executable, "-u", str(BOOT), str(int(seed)), DBS_SCRIPT],
+              dict(os.environ, **env, PYTHONUNBUFFERED="1"))
 
 
 def read_outputs(res: Path) -> dict:
@@ -597,6 +660,14 @@ def main(argv: list[str]) -> int:
         x.add_argument("--beta-drive", default="constant")
     for x in (r, p):
         x.add_argument("--psd", type=json.loads, default={}, help="JSON overrides for PSD settings")
+    t = sub.add_parser("step", help="one run stepped by the caller over two file descriptors (plant.py)")
+    t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--steady-state", type=Path, required=True)
+    t.add_argument("--fds", required=True, help="IN,OUT: the fds the model reads commands from and writes observations to")
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--runtime-ms", type=float, required=True)
+    t.add_argument("--drive0", type=json.loads, default='"high"', help='JSON: "high", "low" or a bias in nA')
+    t.add_argument("--unbounded", action="store_true", help="the script's full-length DBS vectors and recordings")
     n = sub.add_parser("reanalyse", help="recompute run.json / result.json from saved raw.npz (no simulation)")
     n.add_argument("--out", type=Path, required=True, help="a pair folder")
     n.add_argument("--psd", type=json.loads, default={})
@@ -629,6 +700,8 @@ def main(argv: list[str]) -> int:
                 **spec, **summary(spec["freq_hz"], spec["psd_V2_per_hz"])}
         (a.out / "run.json").write_text(json.dumps(info))
         print(f"DBS {a.dbs_mA} mA: beta peak {info['beta_peak_hz']:.0f} Hz, 22-30 Hz mean {info['mean_22_30']:.3g} V^2/Hz")
+    elif a.cmd == "step":
+        step(a.out, a.steady_state, tuple(a.fds.split(",")), a.seed, a.runtime_ms, a.drive0, bounded=not a.unbounded)
     elif a.cmd == "reanalyse":
         result = reanalyse(a.out, a.psd)
         off = result["conditions"]["dbs_off"]

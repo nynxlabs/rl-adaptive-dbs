@@ -1,0 +1,122 @@
+diff --git a/run_CBG_Model_Amplitude_Modulation_Controller.py b/run_CBG_Model_Amplitude_Modulation_Controller.py
+index a60d3cc..3931185 100644
+--- a/run_CBG_Model_Amplitude_Modulation_Controller.py
++++ b/run_CBG_Model_Amplitude_Modulation_Controller.py
+@@ -132,6 +132,14 @@ if __name__ == '__main__':
+ 	simulation_duration = steady_state_duration+simulation_runtime+simulator.state.dt	# Total simulation time
+ 	rec_sampling_interval = float(os.environ.get('FLEMING_REC_INTERVAL_MS', 0.5))				# Signals are sampled every 0.5 ms
+ 	OUTPUT_ROOT = os.environ.get('FLEMING_OUTPUT_DIR', '/Simulation_Output_Results')
++	# External stepping (FLEMING_STEP_FDS) and bounded memory (FLEMING_BOUNDED_MEMORY=1): our glue, stepper.py in FLEMING_GLUE_DIR
++	FLEMING_STEP = bool(os.environ.get('FLEMING_STEP_FDS'))
++	FLEMING_BOUNDED = os.environ.get('FLEMING_BOUNDED_MEMORY') == '1'
++	if FLEMING_STEP or FLEMING_BOUNDED:
++		sys.path.insert(0, os.environ['FLEMING_GLUE_DIR'])
++		import stepper as fleming_stepper
++	DBS_vector_stop = steady_state_duration+10+simulator.state.dt+fleming_stepper.WINDOW_MS if FLEMING_BOUNDED else simulation_duration
++	DBS_play_mode = h.Vector(0) if FLEMING_BOUNDED else 1		# bounded: no per-sample play events (see stepper.py)
+ 	Pop_size = 100
+ 	
+ 	# Make beta band filter centred on 25Hz (cutoff frequencies are 21-29 Hz) for biomarker estimation
+@@ -371,9 +379,12 @@ if __name__ == '__main__':
+ 	controller = standard_PID_Controller(SetPoint=1.0414e-04, Kp=0.23, Ti=0.2, Td=0, Ts=0.02, MinValue=0.0, MaxValue=3.0)
+ 	if os.environ.get('FLEMING_CONTROLLER') == 'constant':
+ 		controller = Constant_Controller(SetPoint=1.0414e-04, MinValue=0.0, MaxValue=3.0, ConstantValue=float(os.environ.get('FLEMING_CONSTANT_AMPLITUDE', 0.0)), Ts=0.02)
++	if FLEMING_STEP:
++		fleming_step = fleming_stepper.connect(Cortical_Pop, controller_call_times, simulator.state.dt, rec_sampling_interval, FLEMING_BOUNDED)
++		controller = fleming_step.controller
+ 	
+ 	# Generate a square wave which represents the DBS signal - Needs to be initialized to zero when unused to prevent open-circuit of cortical collateral extracellular mechanism
+-	DBS_Signal, DBS_times, next_DBS_pulse_time = generate_DBS_Signal(start_time=steady_state_duration+10+simulator.state.dt, stop_time=simulation_duration, dt=simulator.state.dt,
++	DBS_Signal, DBS_times, next_DBS_pulse_time = generate_DBS_Signal(start_time=steady_state_duration+10+simulator.state.dt, stop_time=DBS_vector_stop, dt=simulator.state.dt,
+ 													amplitude=-1.0, frequency=130.0, pulse_width=0.06, offset=0)	
+ 	
+ 	DBS_Signal = np.hstack((np.array([0, 0]), DBS_Signal))
+@@ -381,7 +392,7 @@ if __name__ == '__main__':
+ 	
+ 	# Get DBS time indexes which corresponds to controller call times
+ 	controller_DBS_indexs = []
+-	for controller_call_time in controller_call_times:
++	for controller_call_time in (controller_call_times if not FLEMING_BOUNDED else []):
+ 		controller_DBS_indexs.extend([np.where(DBS_times==controller_call_time)[0][0]])
+ 	
+ 	# Set first portion of DBS signal (Up to first controller call after steady state) to zero amplitude
+@@ -392,7 +403,9 @@ if __name__ == '__main__':
+ 	DBS_times_neuron = h.Vector(DBS_times)
+ 	
+ 	# Play DBS signal to global variable is_xtra
+-	DBS_Signal_neuron.play(h._ref_is_xtra, DBS_times_neuron, 1)
++	DBS_Signal_neuron.play(h._ref_is_xtra, DBS_times_neuron, DBS_play_mode)
++	if FLEMING_BOUNDED:
++		DBS_times = DBS_times_neuron.as_numpy()		# the window's times: the segment search below must see it slide
+ 	
+ 	# Get DBS_Signal_neuron as a numpy array for easy updating
+ 	updated_DBS_signal = DBS_Signal_neuron.as_numpy()
+@@ -409,7 +422,7 @@ if __name__ == '__main__':
+ 	updated_GPe_DBS_signal = []
+ 	for i in range(0, Pop_size):
+ 	
+-		GPe_DBS_Signal, GPe_DBS_times, GPe_next_DBS_pulse_time = generate_DBS_Signal(start_time=steady_state_duration+10+simulator.state.dt, stop_time=simulation_duration, dt=simulator.state.dt,
++		GPe_DBS_Signal, GPe_DBS_times, GPe_next_DBS_pulse_time = generate_DBS_Signal(start_time=steady_state_duration+10+simulator.state.dt, stop_time=DBS_vector_stop, dt=simulator.state.dt,
+ 														amplitude=100.0, frequency=130.0, pulse_width=0.06, offset=0)	
+ 		
+ 		GPe_DBS_Signal = np.hstack((np.array([0, 0]), GPe_DBS_Signal))
+@@ -424,7 +437,7 @@ if __name__ == '__main__':
+ 		GPe_DBS_times_neuron.append(h.Vector(GPe_DBS_times))
+ 		
+ 		# Play the stimulation into eacb GPe neuron
+-		GPe_DBS_Signal_neuron[i].play(GV.GPe_stimulation_iclamps[i]._ref_amp, GPe_DBS_times_neuron[i], 1)
++		GPe_DBS_Signal_neuron[i].play(GV.GPe_stimulation_iclamps[i]._ref_amp, GPe_DBS_times_neuron[i], DBS_play_mode)
+ 		
+ 		# Hold a reference to the signal as a numpy array, and append to list of GPe stimulation signals
+ 		updated_GPe_DBS_signal.append(GPe_DBS_Signal_neuron[i].as_numpy())
+@@ -433,6 +446,8 @@ if __name__ == '__main__':
+ 	# the listed pulses, built with the script's own conventions (cathodic first phase on the
+ 	# collaterals; the GPe copy of its first phase, *-1 and >0 -> 100, on the GPe neurons the amplitude entrains).
+ 	pulse_schedule_file = os.environ.get('FLEMING_PULSE_SCHEDULE')
++	if pulse_schedule_file and FLEMING_BOUNDED:
++		raise RuntimeError('FLEMING_PULSE_SCHEDULE needs the full-length DBS vectors: unset FLEMING_BOUNDED_MEMORY')
+ 	if pulse_schedule_file:
+ 		import json
+ 		with open(pulse_schedule_file) as fh:
+@@ -489,6 +504,8 @@ if __name__ == '__main__':
+ 		STN_LFP_1 = (1/(4*math.pi*sigma))*np.sum((1/(STN_recording_electrode_1_distances*1e-6))*STN_Syn_i.transpose(),axis=0)*1e-6 
+ 		STN_LFP_2 = (1/(4*math.pi*sigma))*np.sum((1/(STN_recording_electrode_2_distances*1e-6))*STN_Syn_i.transpose(),axis=0)*1e-6 
+ 		STN_LFP = np.hstack((STN_LFP, STN_LFP_1 - STN_LFP_2))	
++		if FLEMING_STEP:
++			fleming_step.lfp_chunk(STN_LFP_1 - STN_LFP_2)
+ 			
+ 		# STN LFP AMPA and GABAa Contributions
+ 		STN_LFP_AMPA_1 = (1/(4*math.pi*sigma))*np.sum((1/(STN_recording_electrode_1_distances*1e-6))*STN_AMPA_i.transpose(),axis=0)*1e-6 
+@@ -504,6 +521,8 @@ if __name__ == '__main__':
+ 
+ 		# Calculate the updated DBS amplitude
+ 		DBS_amp = controller.update(state_value=lfp_beta_average_value, current_time=simulator.state.t)
++		if FLEMING_BOUNDED:
++			fleming_stepper.slide_window(controller_call_time, simulator.state.dt, [(DBS_times_neuron, DBS_Signal_neuron)] + list(zip(GPe_DBS_times_neuron, GPe_DBS_Signal_neuron)))
+ 		
+ 		# Update the DBS Signal
+ 		if controller_call_index+1 < len(controller_call_times) and not pulse_schedule_file:
+@@ -532,6 +551,8 @@ if __name__ == '__main__':
+ 				# Stimulate the entrained GPe neurons
+ 				for i in np.arange(0, num_GPe_Neurons_entrained):
+ 					updated_GPe_DBS_signal[GPe_stimulation_order[i]][window_start_index:window_start_index+new_window_sample_length] = GPe_DBS_Signal_Segment
++				if FLEMING_STEP:
++					fleming_step.delivered(new_DBS_Signal_Segment, new_DBS_times_Segment, num_GPe_Neurons_entrained)
+ 
+ 			else:
+ 				pass
+@@ -541,7 +562,13 @@ if __name__ == '__main__':
+ 		suffix = "_{:.0f}ms-{:.0f}ms".format(last_write_time, simulator.state.t)
+ 		controller_label = controller.get_label()
+ 		
+-		STN_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_Pop/"+write_index+"STN_Soma_v"+suffix+".mat", 'soma(0.5).v', clear=True)
++		if FLEMING_BOUNDED:
++			STN_Pop.get_data('soma(0.5).v', clear=True)		# cleared as the write below does, without the file per call
++			fleming_stepper.clear_recordings([Cortical_Pop, Interneuron_Pop, GPe_Pop, GPi_Pop, Thalamic_Pop])
++			if FLEMING_STEP:
++				fleming_step.recordings_cleared()
++		else:
++			STN_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_Pop/"+write_index+"STN_Soma_v"+suffix+".mat", 'soma(0.5).v', clear=True)
+ 		
+ 		last_write_time = simulator.state.t
+ 	
