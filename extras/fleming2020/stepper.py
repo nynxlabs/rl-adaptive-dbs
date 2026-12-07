@@ -34,9 +34,9 @@ The windowed vectors hold the same samples on the dt grid as the full ones, but 
 differently: ``Vector.play(..., continuous=1)`` advances through a full vector by one queued event
 per sample and extrapolates from the last sample reached, while our windows are played with an
 empty discontinuity vector (no events) and interpolated between the two samples around ``t``.
-The stimulus the cells see differs by about 1e-9 of the pulse amplitude at pulse edges (``t``
-drifts about 1e-11 ms off the grid), so a bounded run is the same model but not bit-identical to
-an unbounded one: trajectories drift apart over time. Before DBS starts both are bit-identical.
+That could differ by about 1e-9 of the pulse amplitude at pulse edges (``t`` drifts slightly off
+the grid); in our check a bounded 2.5 mA run still matched the unbounded one sample for sample over
+360 ms of DBS (README § Closed-loop plant). Before DBS starts the two are bit-identical.
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ SPIKE_THRESHOLD_MV = -20.0  # upward crossings of the cortical soma voltage (sam
 # Cortical bias current per drive level (nA, on every cortical neuron's soma IClamp). "high" is the
 # script's own bias (0.245 nA, read from the cells at start, not set here). "low" is our
 # calibration for a mean cortical rate of about 14 spikes/s: see README § Drive levels.
-LOW_BIAS_NA = 0.225
+LOW_BIAS_NA = 0.218
 
 
 def _drive_bias(drive, script_bias: float) -> float:
