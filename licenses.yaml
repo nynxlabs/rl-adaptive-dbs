@@ -238,6 +238,24 @@ components:
     commit: f976b8babd4c2ca392f4123af86a824810f5cea5
     credit: "Brain-Inspired AI Lab, Michigan Tech; the dataset asks users to cite Biswas & An (2024), arXiv:2407.17756"
     note: "About 770 MB; cloned by the user, never copied into this repo. adapters/datasets/pesd.py reads it to check our beta ARV readout."
+  - id: plant.vanalbada2009
+    name: van Albada & Robinson 2009 basal ganglia-thalamocortical mean-field plant (clean-room rebuild)
+    kind: plant
+    mode: own
+    license: Apache-2.0
+    credit: "Model: van Albada & Robinson (2009), J Theor Biol 257:642-663 (Paper I) and 257:664-688 (Paper II); read from the authors' arXiv postings 1801.01822 and 1801.01821. Our implementation, written from the papers."
+    path: plants/parkinsons/vanalbada2009/
+    spec: vanalbada2009a
+    rights: {license: arXiv-nonexclusive, ai_tools: allowed}
+    note: "Paper I's arXiv copy prints Table 2 cut off; we derived the 16 missing values from the paper's own printed fixed-point rates (Table 3) and loop gains. The journal copy (Elsevier, subscription) is not used."
+
+  - id: paper.vanalbada2009b
+    name: "van Albada, Gray, Drysdale & Robinson 2009, Paper II (dynamics, spectra; arXiv 1801.01821)"
+    kind: paper
+    mode: reference
+    spec: vanalbada2009b
+    rights: {license: arXiv-nonexclusive, ai_tools: allowed}
+    credit: "van Albada, Gray, Drysdale & Robinson (2009), J Theor Biol 257:664-688"
 
   - id: code.fleming2020
     name: Fleming, Dunn & Lowery 2020 model code
