@@ -354,6 +354,7 @@ def score(result: ScenarioResult, *, scenario: Scenario | None = None, dbs_off: 
 def _plant_info(plant: Plant) -> dict:
     caps = plant.capabilities
     return {"class": type(plant).__name__,
+            "identity": getattr(plant, "identity", None),   # plants may declare what their runs depend on
             "amplitude_range": list(caps.stim.amplitude) if caps.stim.amplitude else None,
             "amplitude_units": caps.stim.amplitude_units, "min_step_s": caps.min_step_s,
             "signals": [{"name": s.name, "units": s.units, "rate_hz": s.rate_hz} for s in caps.signals],
@@ -386,7 +387,8 @@ def run_scenario(
     restart: bool = False,
     meta: Mapping[str, Any] | None = None,
     progress: Callable[[int, int, dict], None] | None = None,
-) -> ScenarioResult:
+    load_only: bool = False,
+) -> ScenarioResult | None:
     """Run `controller` through `scenario` on a plant from `plant_factory(scenario.drive)`.
 
     - `duration_s`: default the scenario's (130 s); a shorter run cuts the schedules.
@@ -403,8 +405,13 @@ def run_scenario(
       finished run saved to `<run_id>.json`. With `reuse`, a finished run with the same
       settings is loaded instead of rerun; one with other settings raises. A progress file
       without a finished run (crashed, killed, or still running elsewhere) raises unless
-      `restart`, which moves it aside (`.jsonl.stale-N`) and starts over.
+      `restart`, which moves it aside (`.jsonl.stale-N`) and starts over. A finished run is also
+      refused when the plant declares an `identity` (what its runs depend on) that differs from
+      the saved one.
+    - `load_only`: never start a run; return the checked saved run, or None if there is none.
     """
+    if load_only and out_dir is None:
+        raise ValueError("load_only needs out_dir")
     signal_map = dict(signal_map or {})
     period = controller.needs.control_period_s
     duration = scenario.duration_s if duration_s is None else float(duration_s)
@@ -433,8 +440,15 @@ def run_scenario(
             old = load_result(done)
             if old.fingerprint() != want:
                 raise ValueError(f"{done} holds a run with other settings; use another run_id or move it")
-            if reuse and old.complete:
+            if plant_factory is not None:
+                ident = _plant_info(plant_factory(scenario.drive))["identity"]
+                if (old.plant or {}).get("identity") != ident:
+                    raise ValueError(f"{done} was run on another plant version ({(old.plant or {}).get('identity')} "
+                                     f"vs {ident}); use another run_dir or move it")
+            if (reuse or load_only) and old.complete:
                 return old
+        if load_only:
+            return None
         if prog.exists() and not (done.exists() and not reuse):
             if not restart:
                 raise RuntimeError(f"{prog} exists without a finished run (crashed, killed or still "
@@ -592,8 +606,10 @@ def run_table2(config: Mapping[str, Any], seed: int, plant_factory: PlantFactory
                 res = run_scenario(plant_factory, ctrl, sc, seed=seed, out_dir=run_dir, run_id=rid,
                                    impedance_mode=cfg["impedance_mode"], z0_kohm=cfg["z0_kohm"],
                                    signal_map=cfg["signal_map"], reuse=True)
-            elif (run_dir / f"{rid}.json").exists():
-                res = load_result(run_dir / rid)
+            else:   # saved runs only, checked against this config (and the plant, when given)
+                res = run_scenario(plant_factory, ctrl, sc, seed=seed, out_dir=run_dir, run_id=rid,
+                                   impedance_mode=cfg["impedance_mode"], z0_kohm=cfg["z0_kohm"],
+                                   signal_map=cfg["signal_map"], load_only=True)
             results[sid][label] = res if res is not None and res.complete else None
     offs = {}
     for sid in results:

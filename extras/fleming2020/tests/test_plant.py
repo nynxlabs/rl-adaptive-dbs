@@ -363,7 +363,7 @@ def test_run_never_sets_the_new_variables():
 def test_plant_imports_only_stdlib_numpy_and_the_core_interface():
     src = (HERE / "plant.py").read_text()
     mods = set(re.findall(r"^\s*(?:from|import)\s+([\w.]+)", src, re.M))
-    assert mods <= {"__future__", "json", "math", "os", "select", "signal", "subprocess", "time", "weakref",
+    assert mods <= {"__future__", "fcntl", "hashlib", "json", "math", "os", "select", "signal", "subprocess", "time", "weakref",
                     "pathlib", "numpy", "adapters.interface"}, mods
 
 

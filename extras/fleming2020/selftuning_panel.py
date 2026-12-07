@@ -12,6 +12,7 @@ Thin glue: the scenarios, the controllers, the impedance model and the metrics a
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from extras.fleming2020.plant import STEADY_STATES, FlemingPlant
@@ -21,7 +22,7 @@ PLANT_DEFAULTS = {
     "steady_state_root": None,   # None: runs/fleming2020/steady-states/ss<seed> (one per seed, reused by key)
     "bounded": True,             # flat memory; a 130 s run unbounded would need over 20 GB
     "max_duration_s": 130.0,     # the paper's scenario length; sets the script's runtime
-    "work_root": None,           # None: runs/fleming2020/selftuning/model/<scenario>-s<seed>-<n>
+    "work_root": None,           # None: runs/fleming2020/selftuning/model/s<seed>-<drive>-p<pid>-<n>
     "timeout_s_per_sim_ms": 3.0,
 }
 
@@ -40,7 +41,7 @@ def plant_factory_for(seed: int, settings: dict | None = None):
         tag = "-".join(f"{t:g}{lv[0]}" for t, lv in drive_schedule)
         return FlemingPlant(seed, tuple(drive_schedule), max_duration_s=float(cfg["max_duration_s"]),
                             ss_root=cfg["steady_state_root"], bounded=bool(cfg["bounded"]),
-                            out=root / f"s{int(seed)}-{tag}-{made['n']}",
+                            out=root / f"s{int(seed)}-{tag}-p{os.getpid()}-{made['n']}",
                             timeout_s_per_sim_ms=float(cfg["timeout_s_per_sim_ms"]))
 
     return factory

@@ -19,6 +19,8 @@ fills its 2 s biomarker window first. The drive level at t = 0 holds from the st
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import math
 import os
@@ -252,6 +254,16 @@ class FlemingPlant:
 
     # -- Plant ------------------------------------------------------------------------------------
     @property
+    def identity(self) -> dict:
+        """What a saved closed-loop run depends on beyond its controller and scenario: the model
+        changes we apply (patches, the stepping driver with its drive levels) and the memory mode.
+        The core scenario runner refuses to reuse a run whose plant identity differs."""
+        h = hashlib.sha256()
+        for f in sorted((HERE / "patches").glob("*.patch")) + [HERE / "stepper.py"]:
+            h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+        return {"model_sha256": h.hexdigest(), "bounded": self.bounded}
+
+    @property
     def capabilities(self) -> PlantCapabilities:
         return self._caps
 
@@ -378,6 +390,14 @@ class FlemingPlant:
     def steady_state_file(self) -> Path:
         """This seed's steady state: reused when its key matches, else simulated (about 23 min)."""
         ss_dir = self.ss_root / f"ss{self.seed}"
+        # Plants run side by side (one process per run): one lock per seed, so only one of them
+        # checks or rebuilds the steady state at a time and none reads a half-written file.
+        self.ss_root.mkdir(parents=True, exist_ok=True)
+        with open(self.ss_root / f".ss{self.seed}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return self._steady_state_locked(ss_dir)
+
+    def _steady_state_locked(self, ss_dir: Path) -> Path:
         cmd = [str(VENV_PY), "-I", str(RUNNER), "steady-state", "--out", str(ss_dir), "--seed", str(self.seed),
                "--timeout-s", repr(self.ss_timeout_s)]
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

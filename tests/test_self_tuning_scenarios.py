@@ -152,14 +152,54 @@ def test_save_progress_and_reuse(tmp_path):
     json.loads(text)                                               # strict JSON: no NaN
     assert "NaN" not in text
 
+    class NoRun(MockPlant):
+        def step(self, duration_s, command):
+            raise AssertionError("a finished run must be reused, not rerun")
+
     def boom(drive):
-        raise AssertionError("a finished run must be reused, not rerun")
+        return NoRun(MockConfig(), seed=0)
     again = run_scenario(boom, ctrl, sc, seed=3, out_dir=tmp_path, run_id="a")
     assert again.steps == res.steps and again.complete
     assert score(again)["mse"] == pytest.approx(score(res)["mse"])
     other = SelfTuningController.self_tuning(sc.target_uV, sigma=0.01, **MOCK)
     with pytest.raises(ValueError, match="other settings"):
         run_scenario(factory(), other, sc, seed=3, out_dir=tmp_path, run_id="a")
+
+
+class VersionedPlant(MockPlant):
+    version = "a"
+
+    @property
+    def identity(self):
+        return {"model": self.version}
+
+
+def test_reuse_refuses_another_plant_version(tmp_path):
+    sc = S1.scaled(0.01)
+    ctrl = SelfTuningController.self_tuning(sc.target_uV, **MOCK)
+    run_scenario(lambda d: VersionedPlant(MockConfig(), seed=0), ctrl, sc, seed=0, out_dir=tmp_path, run_id="v")
+    assert run_scenario(lambda d: VersionedPlant(MockConfig(), seed=0), ctrl, sc, seed=0,
+                        out_dir=tmp_path, run_id="v").complete
+
+    class Newer(VersionedPlant):
+        version = "b"
+    with pytest.raises(ValueError, match="another plant version"):
+        run_scenario(lambda d: Newer(MockConfig(), seed=0), ctrl, sc, seed=0, out_dir=tmp_path, run_id="v")
+    with pytest.raises(ValueError, match="another plant version"):
+        run_scenario(lambda d: Newer(MockConfig(), seed=0), ctrl, sc, seed=0, out_dir=tmp_path, run_id="v",
+                     load_only=True)
+
+
+def test_load_only_never_runs_and_checks_settings(tmp_path):
+    sc = S1.scaled(0.01)
+    ctrl = SelfTuningController.self_tuning(sc.target_uV, **MOCK)
+    assert run_scenario(factory(), ctrl, sc, seed=0, out_dir=tmp_path, run_id="x", load_only=True) is None
+    assert not (tmp_path / "x.jsonl").exists()
+    run_scenario(factory(), ctrl, sc, seed=0, out_dir=tmp_path, run_id="x")
+    assert run_scenario(None, ctrl, sc, seed=0, out_dir=tmp_path, run_id="x", load_only=True).complete
+    other = SelfTuningController.self_tuning(sc.target_uV, sigma=0.01, **MOCK)
+    with pytest.raises(ValueError, match="other settings"):
+        run_scenario(None, other, sc, seed=0, out_dir=tmp_path, run_id="x", load_only=True)
 
 
 def test_partial_runs_load_and_block_until_restart(tmp_path):

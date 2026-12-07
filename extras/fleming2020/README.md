@@ -339,9 +339,14 @@ One run per process: a 130 s run takes about 10-11 h, so the twelve runs of Tabl
 finds every run saved under `runs/fleming2020selftuning/` and only scores them:
 
 ```bash
-heavy --bg timeout 172800 uv run python -m extras.fleming2020.selftuning_panel \
+uv run python -m extras.fleming2020.selftuning_panel \
     --panel .pawtrace/papers/fleming2020selftuning/panels/table2.yaml --config paper_only --seed 0 --only s2:p40
 ```
+
+Start all of them from one job (one `heavy` job running the twelve as background processes): separate
+`heavy` jobs queue one after another. Each process gets its own model folder (`…-p<pid>-<n>`), and a
+per-seed lock lets only one of them check or rebuild the steady state at a time. A saved run is reused
+only when its settings and the plant's `identity` (patches, `stepper.py`, memory mode) match.
 
 **Smoke tool:** `plant_smoke.py` drives the plant through a fixed amplitude and drive plan and saves
 per-call records and signals:
