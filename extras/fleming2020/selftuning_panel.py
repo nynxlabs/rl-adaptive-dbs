@@ -51,10 +51,9 @@ def table2(config: dict, seed: int) -> dict:
     the table2 series it builds (MSE % of DBS off, power in uW, per scenario)."""
     config = dict(config or {})
     plant_settings = config.pop("plant", None)
-    # TODO(integration): the core scenario runner's final module and entry names. It must accept
-    # (config, seed, plant_factory=...) and call plant_factory(drive_schedule) per run, where
-    # drive_schedule is a tuple of (t_start_s, "high"|"low") from DBS onset.
-    from adapters.scenarios.fleming2020_selftuning import run_table2  # TODO(integration)
+    # The core runner calls plant_factory(drive_schedule) once per run, where drive_schedule is a
+    # tuple of (t_start_s, "high"|"low") from DBS onset.
+    from adapters.scenarios.fleming2020_selftuning import run_table2
 
     return run_table2(config, int(seed), plant_factory=plant_factory_for(seed, plant_settings))
 

@@ -331,8 +331,17 @@ collection or interpreter exit (`weakref.finalize`).
 **pawtrace entry:** `extras.fleming2020.selftuning_panel:table2(config, seed)`. It builds a
 `plant_factory(drive_schedule) -> FlemingPlant` (settings under the config's `plant` key:
 `steady_state_root`, `bounded`, `max_duration_s`, `work_root`, `timeout_s_per_sim_ms`) and hands it to
-the core's scenario runner, which owns the scenarios, the controllers, the impedance model and the
-metrics (marked `TODO(integration)` where it's imported).
+the core's scenario runner (`adapters.scenarios.fleming2020_selftuning.run_table2`), which owns the
+scenarios, the controllers, the impedance model and the metrics.
+
+One run per process: a 130 s run takes about 10-11 h, so the twelve runs of Table 2 go side by side.
+`selftuning_panel.py` runs (or reuses) one scenario x controller of a panel config; `pawtrace run` then
+finds every run saved under `runs/fleming2020selftuning/` and only scores them:
+
+```bash
+heavy --bg timeout 172800 uv run python -m extras.fleming2020.selftuning_panel \
+    --panel .pawtrace/papers/fleming2020selftuning/panels/table2.yaml --config paper_only --seed 0 --only s2:p40
+```
 
 **Smoke tool:** `plant_smoke.py` drives the plant through a fixed amplitude and drive plan and saves
 per-call records and signals:
