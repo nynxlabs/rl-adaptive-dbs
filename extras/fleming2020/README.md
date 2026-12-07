@@ -269,7 +269,7 @@ What the paper reports, for comparison:
 
 **pawtrace.** `pawtrace run beta-healthy-pd` calls this entry and reads both series. These PSDs
 are around 1e-15 to 1e-13 V²/Hz. pawtrace before 77d6621 treated any ratio denominator below
-1e-12 as missing, so every ratio gate came out `None`. Since 77d6621 (our pin), zero is judged
+1e-12 as missing, so every ratio gate came out `None`. Since 77d6621, zero is judged
 only as exact zero or relative to the values' own size, and the saved seed-0 run passes all
 **6/6 required gates**.
 
