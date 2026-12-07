@@ -370,4 +370,4 @@ def test_script_output_is_streamed_with_timestamps_and_killed_on_timeout(tmp_pat
     with pytest.raises(subprocess.TimeoutExpired):
         runner._run_script("hang", tmp_path, 0, {}, log, timeout_s=1.0)
     text = log.read_text()
-    assert "step one" in text and "runner: killed" in text  # unbuffered: progress before the kill survives
+    assert "step one" in text and "runner: killed (timeout after" in text  # unbuffered: progress before the kill survives

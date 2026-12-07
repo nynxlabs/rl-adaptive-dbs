@@ -123,11 +123,12 @@ def _run_script(script: str, cwd: Path, seed: int, env: dict, log: Path, timeout
         reader.start()
         try:
             proc.wait(timeout=timeout_s)
-        except BaseException:  # timeout, or a signal turned into SystemExit: never leave the model running
+        except BaseException as e:  # timeout, or a signal turned into SystemExit: never leave the model running
             proc.kill()
             proc.wait()
             reader.join(timeout=5)
-            fh.write(f"[{time.time() - t0:9.1f}s] runner: killed ({'timeout' if timeout_s else 'stopped'})\n")
+            why = f"timeout after {timeout_s:g} s" if isinstance(e, subprocess.TimeoutExpired) else f"stopped: {type(e).__name__}"
+            fh.write(f"[{time.time() - t0:9.1f}s] runner: killed ({why})\n")
             raise
         reader.join()
     if proc.returncode != 0:
