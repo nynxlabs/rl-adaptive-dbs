@@ -222,10 +222,10 @@ ringing at 250-530 Hz, decaying before the next 10 Hz pulse.
 - **Memory:** at 10 kHz the script's other recordings (the soma voltages of every population but
   the STN, which it clears at each controller call) build up for the whole run: about 1.1 GB more
   per process for the paper's 23 s protocol. pawtrace runs seeds one after another, so that fits.
-- **Speed:** about 0.24 s of wall time per simulated ms on a quiet nynxbox, the same at 2 kHz and
+- **Speed:** about 0.24 s of wall time per simulated ms on a quiet machine, the same at 2 kHz and
   at 10 kHz (dec 7 2026: 2.1 s of scheduled pulses took 498 s at 10 kHz and 502 s at 2 kHz, load
-  about 3). On a saturated machine (load about 25, `heavy --no-queue` beside another job) the
-  same script ran more than 7x slower, so pulse runs go through the normal `heavy` queue.
+  about 3). With the machine saturated by another job (load about 25) the same script ran more
+  than 7x slower, so give long pulse runs a machine to themselves.
 
 ## Healthy condition: what the authors' code offers
 
