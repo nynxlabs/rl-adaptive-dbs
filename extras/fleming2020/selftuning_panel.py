@@ -57,3 +57,37 @@ def table2(config: dict, seed: int) -> dict:
     from adapters.scenarios.fleming2020_selftuning import run_table2  # TODO(integration)
 
     return run_table2(config, int(seed), plant_factory=plant_factory_for(seed, plant_settings))
+
+
+def _panel_config(panel_yaml: Path, name: str) -> dict:
+    import yaml  # core dev dependency; only the command line needs it
+
+    panel = yaml.safe_load(Path(panel_yaml).read_text())
+    configs = panel["run"]["configs"]
+    if name not in configs:
+        raise SystemExit(f"no config {name!r} in {panel_yaml}; have {sorted(configs)}")
+    return dict(configs[name])
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run (or reuse) ONE scenario x controller of a table2 config, so the runs of a table can go
+    side by side in separate processes. `pawtrace run` then finds them saved and only scores."""
+    import argparse
+
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument("--panel", required=True, type=Path, help="the table2 panel yaml")
+    ap.add_argument("--config", default="paper_only")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--only", required=True, metavar="SCENARIO:CONTROLLER", help='e.g. s1:self_tuning')
+    args = ap.parse_args(argv)
+    sid, _, label = args.only.partition(":")
+    config = _panel_config(args.panel, args.config)
+    if label not in (config.get("controllers") or {}).get(sid, []):
+        raise SystemExit(f"{args.only} is not a run of config {args.config!r}")
+    config.update(scenarios=[sid], controllers={sid: [label]}, dbs_off_from={})
+    table2(config, args.seed)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
