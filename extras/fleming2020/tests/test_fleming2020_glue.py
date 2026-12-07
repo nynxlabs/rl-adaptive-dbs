@@ -62,7 +62,7 @@ def test_fetch_is_at_the_pin_with_gpl3_license():
 @needs_upstream
 def test_patches_are_applied_and_minimal():
     names = [p.name for p in fetch.patches()]
-    assert names == ["0001-runnable-dbs-off.patch"]
+    assert names == ["0001-runnable-dbs-off.patch", "0002-pulse-schedule.patch"]
     changed = subprocess.run(["git", "diff", "--name-only"], cwd=fetch.UPSTREAM, capture_output=True,
                              text=True, check=True).stdout.split()
     assert sorted(changed) == ["run_CBG_Model_Amplitude_Modulation_Controller.py", "run_CBG_Model_to_SS.py"]
@@ -212,3 +212,91 @@ def test_drop_boundary_repeats_refuses_an_unexpected_stream():
     import runner
     with pytest.raises(RuntimeError):
         runner.drop_boundary_repeats(np.random.default_rng(0).normal(size=9740))
+
+
+def test_drop_boundary_repeats_at_any_sampling_rate():
+    np = pytest.importorskip("numpy")
+    import runner
+    fs = 10_000.0
+    true = np.random.default_rng(1).normal(size=int(3.0 * fs))
+    first, chunk = int(2020 * fs / 1000), int(20 * fs / 1000)
+    chunks, i = [true[:first]], first
+    while i < true.size:
+        chunks.append(np.concatenate(([true[i - 1]], true[i:i + chunk])))
+        i += chunk
+    fixed, n = runner.drop_boundary_repeats(np.concatenate(chunks), fs)
+    assert n == len(chunks) - 1 and np.array_equal(fixed, true)
+
+
+def test_rec_interval_must_fit_the_grids():
+    import runner
+    for ok in (0.1, 0.5, 0.01, 1.0):
+        runner.check_rec_interval(ok)
+    for bad in (0.0, -0.1, 0.015, 0.03, 0.15, 3.0):
+        with pytest.raises(ValueError):
+            runner.check_rec_interval(bad)
+
+
+def _schedule(**over):
+    s = {"onsets_ms": [100.0, 200.0, 207.69], "amplitude_mA": 1.0, "phase1_ms": 0.06,
+         "interphase_ms": 0.07, "phase2_ms": 0.48, "phase2_ratio": 0.125}
+    return {**s, **over}
+
+
+def test_schedule_checks_refuse_what_the_patch_cannot_play():
+    import runner
+    runner.check_schedule(_schedule(), 1000.0)
+    for bad, rt in ((_schedule(amplitude_mA=0.0), 1000.0), (_schedule(amplitude_mA=3.5), 1000.0),
+                    (_schedule(phase1_ms=0.0), 1000.0), (_schedule(phase2_ms=0.475), 1000.0),
+                    (_schedule(phase2_ratio=1.5), 1000.0), (_schedule(onsets_ms=[]), 1000.0),
+                    (_schedule(onsets_ms=[200.0, 100.0]), 1000.0),
+                    (_schedule(onsets_ms=[100.0, 100.5]), 1000.0),   # second pulse inside the first
+                    (_schedule(onsets_ms=[5.0]), 1000.0),            # before the DBS grid starts
+                    (_schedule(), 207.9)):                           # last pulse runs past the end
+        with pytest.raises(ValueError):
+            runner.check_schedule(bad, rt)
+    with pytest.raises(ValueError):  # a schedule replaces the controller: never both
+        runner.run(Path("/nonexistent"), Path("/nonexistent"), 2.5, schedule=_schedule(), runtime_ms=1000.0)
+
+
+@needs_upstream
+def test_steady_state_key_ignores_dbs_script_patches(tmp_path, monkeypatch):
+    import shutil
+    import runner
+    # a copy, so a simulation starting from .upstream/ meanwhile never sees the edits
+    copy = tmp_path / "upstream"
+    shutil.copytree(fetch.UPSTREAM, copy, symlinks=True, ignore=shutil.ignore_patterns("x86_64"))
+    monkeypatch.setattr(runner, "UPSTREAM", copy)
+    key = runner._ss_key(0)
+    assert key == runner._ss_key(0) and key != runner._ss_key(1)
+    for name, same in ((runner.DBS_SCRIPT, True), (runner.SS_SCRIPT, False)):
+        path = copy / name
+        orig = path.read_bytes()
+        path.write_bytes(orig + b"\n# edited\n")
+        assert (runner._ss_key(0) == key) is same, name
+        path.write_bytes(orig)
+
+
+@needs_upstream
+def test_pulse_patch_replaces_the_controller_train():
+    live = "".join(l for _, l in _live_lines(fetch.UPSTREAM / "run_CBG_Model_Amplitude_Modulation_Controller.py"))
+    assert "os.environ.get('FLEMING_PULSE_SCHEDULE')" in live
+    assert "and not pulse_schedule_file:" in live  # the controller never rewrites a scheduled train
+    assert "os.environ.get('FLEMING_REC_INTERVAL_MS', 0.5)" in live
+
+
+def test_dlep_panel_builds_the_papers_protocol():
+    pytest.importorskip("numpy")
+    from extras.fleming2020 import dlep_panel
+    plan = dlep_panel.schedule({})
+    s, ev = plan["schedule"], plan["events"]
+    assert len(ev["lf"]) == 120 and len(ev["hf"]) == 30
+    assert len(s["onsets_ms"]) == 120 + 30 * 11
+    assert ev["lf"][1] - ev["lf"][0] == pytest.approx(100.0)
+    first_burst = s["onsets_ms"][120:131]
+    assert first_burst[1] - first_burst[0] == pytest.approx(1000 / 130, abs=0.01)
+    second_burst_start = s["onsets_ms"][131]
+    assert second_burst_start - first_burst[-1] == pytest.approx(100.0, abs=0.01)
+    assert s["phase2_ratio"] == pytest.approx(0.06 / 0.48)
+    assert plan["runtime_ms"] % 20 == 0 and plan["runtime_ms"] > ev["hf"][-1] + 95
+    assert max(ev["sham"]) + 95 < min(s["onsets_ms"])  # sham epochs end before any pulse

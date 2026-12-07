@@ -11,6 +11,7 @@ install.sh). The model is the authors' scripts in ``.upstream/``, patched only b
     python runner.py steady-state --out DIR [--seed 0] [--timeout-s S]
     python runner.py run --dbs-mA 0|2.5 --out DIR --steady-state FILE [--seed 0] [--runtime-ms 32000] [--timeout-s S]
     python runner.py pair --out DIR [--seed 0] [--runtime-ms 32000] [--dbs-mA 2.5] [--timeout-s S] [--reuse]
+    python runner.py pulses --out DIR --schedule FILE [--seed 0] [--runtime-ms MS] [--rec-interval-ms 0.1] [--timeout-s S] [--reuse]
 
 ``pair`` = the authors' steady state (6 s), then DBS off and open-loop DBS from it, side by
 side, same seed. The network is the published (parkinsonian) one; the authors' code has no
@@ -19,6 +20,10 @@ healthy network (README.md § Healthy condition).
 Beta drive: ``constant`` (default) holds the cortical bias at its beta level throughout (the
 modulation signal is all zeros, i.e. what the authors' steady-state run does); ``bursts:<k>``
 uses the authors' beta-burst modulation signal ``burst_times_<k>/burst_level_<k>.txt``.
+
+``pulses`` = the steady state, then one run that plays a pulse schedule (a JSON file: onsets
+in ms after the steady state, amplitude, phase widths) instead of the controller's 130 Hz train
+(patches/0002-pulse-schedule.patch), with the LFP sampled every ``--rec-interval-ms``.
 """
 from __future__ import annotations
 
@@ -53,6 +58,7 @@ DBS_FREQUENCY_HZ = 130.0
 DBS_PULSE_WIDTH_US = 60.0
 DBS_ONSET_AFTER_SS_MS = 2020.0
 BURST_START_MS = 6100.0  # first step time in the authors' modulation files
+CONTROLLER_TS_MS = 20.0  # the DBS script's controller_sampling_time
 # The patched script's Constant_Controller clips its output to MaxValue=3.0 mA (like the authors'
 # PI controller), so a larger request would run at 3 mA while we'd record the request.
 MAX_DBS_MA = 3.0
@@ -114,8 +120,21 @@ def _sha256(path: Path) -> str:
 
 
 def _key(**extra) -> dict:
-    """What a steady state depends on: the pin, the patches' content, the seeding boot script."""
+    """What a DBS run depends on: the pin, every patch's content, the seeding boot script."""
     return {"commit": fetch.COMMIT, "patches_sha256": fetch.patch_digest(), "boot_sha256": _sha256(BOOT), **extra}
+
+
+# The DBS scripts: the steady-state run never reads them, so patches to them don't touch it.
+DBS_SCRIPTS = (DBS_SCRIPT, "run_CBG_Model_Frequency_Modulation_Controller.py")
+
+
+def _ss_key(seed: int) -> dict:
+    """What a steady state depends on: the pin, what the patches changed outside the DBS scripts
+    (the steady-state script and anything it could read), the seeding boot script."""
+    diff = subprocess.run(["git", "diff", "--binary", "HEAD", "--", "."] + [f":!{s}" for s in DBS_SCRIPTS],
+                          cwd=UPSTREAM, capture_output=True, check=True).stdout
+    return {"commit": fetch.COMMIT, "patched_sha256": hashlib.sha256(diff).hexdigest(),
+            "boot_sha256": _sha256(BOOT), "seed": int(seed)}
 
 
 def require_current_patches() -> None:
@@ -123,6 +142,43 @@ def require_current_patches() -> None:
     those patches; otherwise old-patch output would be stamped with the new patches' hash."""
     if not fetch.patches_current():
         raise RuntimeError("patches/ changed since they were applied to .upstream/: run install.sh")
+
+
+SIM_DT_MS = 0.01            # the scripts' integration step
+DBS_GRID_START_MS = 10.0    # the DBS signal's time grid starts 10 ms after the steady state
+
+
+def check_rec_interval(rec_interval_ms: float) -> None:
+    """The recorders sample on the integration grid, and a 20 ms controller period must hold a
+    whole number of samples (the LFP is built chunk by chunk, see drop_boundary_repeats)."""
+    ok = rec_interval_ms > 0
+    if ok:
+        n_dt, n_call = rec_interval_ms / SIM_DT_MS, CONTROLLER_TS_MS / rec_interval_ms
+        ok = abs(n_dt - round(n_dt)) < 1e-9 and abs(n_call - round(n_call)) < 1e-9
+    if not ok:
+        raise ValueError(f"rec_interval_ms={rec_interval_ms}: must be a multiple of {SIM_DT_MS} ms dividing {CONTROLLER_TS_MS} ms")
+
+
+def check_schedule(schedule: dict, runtime_ms: float) -> None:
+    """Refuse a pulse schedule the patched script can't play as written."""
+    amp = float(schedule["amplitude_mA"])
+    if not 0.0 < amp <= MAX_DBS_MA:
+        raise ValueError(f"amplitude_mA={amp}: the GPe entrainment table and the controller run 0..{MAX_DBS_MA} mA")
+    widths = [float(schedule["phase1_ms"]), float(schedule.get("interphase_ms", 0.0)), float(schedule.get("phase2_ms", 0.0))]
+    if widths[0] <= 0 or min(widths) < 0:
+        raise ValueError(f"phase widths must be >= 0 with phase1 > 0, got {widths}")
+    for w in widths:
+        if abs(w / SIM_DT_MS - round(w / SIM_DT_MS)) > 1e-6:
+            raise ValueError(f"phase width {w} ms is not a whole number of {SIM_DT_MS} ms steps")
+    if not 0.0 <= float(schedule.get("phase2_ratio", 0.0)) <= 1.0:
+        raise ValueError("phase2_ratio must be in 0..1")
+    onsets = [float(t) for t in schedule["onsets_ms"]]
+    if not onsets:
+        raise ValueError("empty pulse schedule")
+    if any(b - a <= sum(widths) for a, b in zip(onsets, onsets[1:])):
+        raise ValueError("onsets must increase, each pulse ending before the next starts")
+    if onsets[0] <= DBS_GRID_START_MS or onsets[-1] + sum(widths) >= runtime_ms:
+        raise ValueError(f"pulses must lie in ({DBS_GRID_START_MS}, {runtime_ms}) ms after the steady state")
 
 
 def check_settings(dbs_mA: float, beta_drive: str) -> None:
@@ -138,10 +194,10 @@ def steady_state(out: Path, seed: int = 0, timeout_s: float | None = None) -> Pa
     """The authors' steady-state run (6 s, constant beta-level bias, no DBS) -> out/steady_state.bin."""
     out = Path(out)
     ss, stamp = out / "steady_state.bin", out / "steady_state.json"
-    key = _key(seed=int(seed))
+    require_current_patches()  # the key reads .upstream/ as patched: only trust it at the current patches
+    key = _ss_key(seed)
     if ss.exists() and stamp.exists() and json.loads(stamp.read_text()).get("key") == key:
         return ss
-    require_current_patches()
     workdir(out)
     ss.unlink(missing_ok=True)  # a run that writes nothing must not pass on the old file
     stamp.unlink(missing_ok=True)
@@ -157,14 +213,28 @@ def _write_row(path: Path, values) -> None:
 
 
 def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float = 32000.0,
-        beta_drive: str = "constant", timeout_s: float | None = None) -> dict:
-    """One run from the steady state with constant-amplitude DBS (0 = DBS off); raw outputs."""
+        beta_drive: str = "constant", timeout_s: float | None = None, schedule: dict | None = None,
+        rec_interval_ms: float = 0.5) -> dict:
+    """One run from the steady state with constant-amplitude DBS (0 = DBS off); raw outputs.
+
+    With ``schedule`` the controller's train is replaced by the scheduled pulses (``dbs_mA`` must
+    then be 0: the controller still runs, at 0 mA, and its output is ignored).
+    """
     check_settings(dbs_mA, beta_drive)
+    if schedule is not None:
+        check_schedule(schedule, runtime_ms)
+        if dbs_mA != 0.0:
+            raise ValueError("a pulse schedule replaces the controller: run it with dbs_mA=0")
+    check_rec_interval(rec_interval_ms)
     require_current_patches()
     out = workdir(out)
     shutil.copyfile(steady, out / "steady_state.bin")
     env = {"FLEMING_CONTROLLER": "constant", "FLEMING_CONSTANT_AMPLITUDE": repr(float(dbs_mA)),
-           "FLEMING_RUNTIME_MS": repr(float(runtime_ms)), "FLEMING_OUTPUT_DIR": str(out / "output")}
+           "FLEMING_RUNTIME_MS": repr(float(runtime_ms)), "FLEMING_OUTPUT_DIR": str(out / "output"),
+           "FLEMING_REC_INTERVAL_MS": repr(float(rec_interval_ms))}
+    if schedule is not None:
+        (out / "pulse_schedule.json").write_text(json.dumps(schedule))
+        env["FLEMING_PULSE_SCHEDULE"] = str(out / "pulse_schedule.json")
     if beta_drive == "constant":
         # all-zero modulation: the cortical bias stays at its beta level (the steady-state setting)
         _write_row(out / "burst_times_constant.txt", [BURST_START_MS, BURST_START_MS + 100.0])
@@ -179,6 +249,12 @@ def run(out: Path, steady: Path, dbs_mA: float, seed: int = 0, runtime_ms: float
     wall = _run_script(DBS_SCRIPT, out, seed, env, out / "run.log", timeout_s)
     shutil.rmtree(res / "STN_Pop", ignore_errors=True)  # per-call soma voltages; unused, ~1600 files
     raw = {"wall_s": wall, **read_outputs(res)}
+    if schedule is not None:  # the patch prints how many GPe neurons the amplitude entrains
+        import re
+        m = re.search(r"Pulse schedule: (\d+) pulses, \S+ mA, (\d+) GPe neurons entrained", (out / "run.log").read_text())
+        if not m or int(m.group(1)) != len(schedule["onsets_ms"]):
+            raise RuntimeError("the script didn't report playing the pulse schedule")
+        raw["gpe_entrained"] = int(m.group(2))
     delivered = sorted(set(raw["dbs_amplitude_mA"].tolist()))
     if delivered != [float(dbs_mA)]:
         raise RuntimeError(f"asked for {dbs_mA} mA, the controller delivered {delivered}")
@@ -197,10 +273,9 @@ def read_outputs(res: Path) -> dict:
 
 
 # -- analysis ----------------------------------------------------------------------------------
-CONTROLLER_TS_MS = 20.0  # the DBS script's controller_sampling_time
 
 
-def drop_boundary_repeats(lfp_mV):
+def drop_boundary_repeats(lfp_mV, fs_hz: float = FS_HZ):
     """Undo a time-base stretch in the DBS script's LFP: (lfp without the repeats, count dropped).
 
     The script builds STN_LFP chunk by chunk: at each controller call it reads the STN synaptic
@@ -213,8 +288,8 @@ def drop_boundary_repeats(lfp_mV):
     import numpy as np
 
     x = np.asarray(lfp_mV, dtype=float)
-    first = int((DBS_ONSET_AFTER_SS_MS) * FS_HZ / 1000.0)        # 4040: steady state -> first call
-    step = int(CONTROLLER_TS_MS * FS_HZ / 1000.0) + 1             # 41
+    first = int(round(DBS_ONSET_AFTER_SS_MS * fs_hz / 1000.0))   # 4040 at 2 kHz: steady state -> first call
+    step = int(round(CONTROLLER_TS_MS * fs_hz / 1000.0)) + 1      # 41 at 2 kHz
     idx = np.arange(first, x.size, step)
     if idx.size and not np.all(x[idx] == x[idx - 1]):
         raise RuntimeError("LFP chunk boundaries don't hold the expected repeated samples")
@@ -341,6 +416,65 @@ def pair(out: Path, seed: int = 0, runtime_ms: float = 32000.0, dbs_mA: float = 
     return result
 
 
+def pulses_identity(seed: int, ss_seed: int, runtime_ms: float, schedule: dict, rec_interval_ms: float,
+                    beta_drive: str) -> dict:
+    """Everything a pulse-schedule run depends on; a saved one is reused only if it matches."""
+    return {**_key(seed=int(seed), ss_seed=int(ss_seed)), "runner_sha256": _sha256(Path(__file__)),
+            "runtime_ms": float(runtime_ms), "rec_interval_ms": float(rec_interval_ms),
+            "beta_drive": beta_drive, "schedule": schedule}
+
+
+def pulses(out: Path, schedule: dict, seed: int = 0, runtime_ms: float = 6000.0, rec_interval_ms: float = 0.1,
+           beta_drive: str = "constant", timeout_s: float | None = None, ss_seed: int | None = None,
+           ss_dir: Path | None = None, reuse: bool = False) -> dict:
+    """Steady state, then one run that plays ``schedule``; the STN LFP -> out/lfp.npz + out/result.json.
+
+    ``lfp.npz`` holds ``lfp_mV`` (the scripts' bipolar STN LFP, chunk-boundary repeats dropped, so
+    sample ``i`` is at ``i / fs_hz`` s after the steady state) and ``fs_hz``. Analysis is the
+    caller's: this module only simulates.
+    """
+    check_settings(0.0, beta_drive)
+    check_schedule(schedule, runtime_ms)
+    check_rec_interval(rec_interval_ms)
+    out = Path(out)
+    ss_seed = seed if ss_seed is None else ss_seed
+    ident = pulses_identity(seed, ss_seed, runtime_ms, schedule, rec_interval_ms, beta_drive)
+    saved = out / "result.json"
+    if reuse and saved.exists() and (out / "lfp.npz").exists():
+        r = json.loads(saved.read_text())
+        if r.get("identity") == ident:
+            return r
+    require_current_patches()
+    ss_dir = Path(ss_dir) if ss_dir else out / "steady_state"
+    ss = steady_state(ss_dir, seed=ss_seed, timeout_s=timeout_s)
+    saved.unlink(missing_ok=True)
+    (out / "lfp.npz").unlink(missing_ok=True)
+    cmd = [sys.executable, str(Path(__file__)), "run", "--dbs-mA", "0.0", "--out", str(out / "run"),
+           "--steady-state", str(ss), "--seed", str(seed), "--runtime-ms", repr(float(runtime_ms)),
+           "--beta-drive", beta_drive, "--rec-interval-ms", repr(float(rec_interval_ms)),
+           "--schedule", json.dumps(schedule)] + (["--timeout-s", repr(float(timeout_s))] if timeout_s else [])
+    codes = _run_children({"run": cmd}, parallel=False, timeout_s=timeout_s)
+    if codes["run"]:
+        raise RuntimeError(f"pulse run failed: exit {codes['run']}")
+    import numpy as np
+    raw = np.load(out / "run" / "raw.npz")
+    fs = 1000.0 / float(rec_interval_ms)
+    lfp, dropped = drop_boundary_repeats(raw["lfp_mV"], fs)
+    expect = int(round(float(runtime_ms) * fs / 1000.0))
+    if abs(lfp.size - expect) > 2:  # the stream must cover the run at fs, or the time base is off
+        raise RuntimeError(f"LFP has {lfp.size} samples after dropping repeats, expected about {expect}")
+    np.savez_compressed(out / "lfp.npz", lfp_mV=lfp, fs_hz=fs)
+    run_info = json.loads((out / "run" / "run.json").read_text())
+    result = {"seed": int(seed), "ss_seed": int(ss_seed), "runtime_ms": float(runtime_ms),
+              "rec_interval_ms": float(rec_interval_ms), "fs_hz": fs, "beta_drive": beta_drive,
+              "schedule": schedule, "commit": fetch.COMMIT, "patches": [p.name for p in fetch.patches()],
+              "identity": ident, "lfp_samples": int(lfp.size), "boundary_repeats_dropped": dropped,
+              "wall_s": run_info["wall_s"], "gpe_entrained": run_info.get("gpe_entrained"),
+              "steady_state_wall_s": json.loads((ss_dir / "steady_state.json").read_text())["wall_s"]}
+    saved.write_text(json.dumps(result, indent=1))
+    return result
+
+
 def reanalyse(out: Path, psd_over: dict) -> dict:
     """Recompute run.json / result.json of a pair folder from its saved raw.npz (no simulation)."""
     import numpy as np
@@ -380,6 +514,15 @@ def main(argv: list[str]) -> int:
     r.add_argument("--dbs-mA", type=float, required=True)
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--steady-state", type=Path, required=True)
+    r.add_argument("--schedule", type=json.loads, default=None, help="JSON pulse schedule (replaces the controller's train)")
+    r.add_argument("--rec-interval-ms", type=float, default=0.5)
+    q = sub.add_parser("pulses", help="steady state, then one run playing a pulse schedule")
+    q.add_argument("--out", type=Path, required=True)
+    q.add_argument("--schedule", type=Path, required=True, help="JSON file: onsets_ms, amplitude_mA, phase1_ms, ...")
+    q.add_argument("--rec-interval-ms", type=float, default=0.1)
+    q.add_argument("--ss-seed", type=int, default=None)
+    q.add_argument("--ss-dir", type=Path, default=None)
+    q.add_argument("--reuse", action="store_true")
     p = sub.add_parser("pair")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--dbs-mA", type=float, default=2.5)
@@ -387,11 +530,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--ss-seed", type=int, default=None, help="seed of the steady-state run (default: --seed)")
     p.add_argument("--ss-dir", type=Path, default=None, help="shared steady-state folder")
     p.add_argument("--reuse", action="store_true", help="return a saved pair with the same identity")
-    for x in (r, p):
+    for x in (r, p, q):
         x.add_argument("--timeout-s", type=float, default=None, help="cap per simulation process")
         x.add_argument("--seed", type=int, default=0)
         x.add_argument("--runtime-ms", type=float, default=32000.0)
         x.add_argument("--beta-drive", default="constant")
+    for x in (r, p):
         x.add_argument("--psd", type=json.loads, default={}, help="JSON overrides for PSD settings")
     n = sub.add_parser("reanalyse", help="recompute run.json / result.json from saved raw.npz (no simulation)")
     n.add_argument("--out", type=Path, required=True, help="a pair folder")
@@ -408,9 +552,17 @@ def main(argv: list[str]) -> int:
         print(steady_state(a.out, a.seed, timeout_s=a.timeout_s))
     elif a.cmd == "run":
         import numpy as np
-        raw = run(a.out, a.steady_state, a.dbs_mA, a.seed, a.runtime_ms, a.beta_drive, timeout_s=a.timeout_s)
+        raw = run(a.out, a.steady_state, a.dbs_mA, a.seed, a.runtime_ms, a.beta_drive, timeout_s=a.timeout_s,
+                  schedule=a.schedule, rec_interval_ms=a.rec_interval_ms)
         np.savez_compressed(a.out / "raw.npz", lfp_mV=raw["lfp_mV"], beta_arv=raw["beta_arv"],
                             dbs_amplitude_mA=raw["dbs_amplitude_mA"])
+        if a.schedule is not None:  # pulse runs: the caller analyses the LFP (pulses())
+            info = {"dbs_mA": 0.0, "seed": a.seed, "wall_s": round(raw["wall_s"], 1), "runtime_ms": a.runtime_ms,
+                    "rec_interval_ms": a.rec_interval_ms, "lfp_samples": int(raw["lfp_mV"].size),
+                    "gpe_entrained": raw.get("gpe_entrained")}
+            (a.out / "run.json").write_text(json.dumps(info))
+            print(f"pulse schedule: {len(a.schedule['onsets_ms'])} pulses, {info['lfp_samples']} LFP samples")
+            return 0
         spec = psd(raw["lfp_mV"], **a.psd)
         info = {"dbs_mA": a.dbs_mA, "seed": a.seed, "wall_s": round(raw["wall_s"], 1), "runtime_ms": a.runtime_ms,
                 "lfp_samples": int(raw["lfp_mV"].size), "dbs_amplitude_seen_mA": sorted(set(raw["dbs_amplitude_mA"].tolist())),
@@ -421,6 +573,10 @@ def main(argv: list[str]) -> int:
         result = reanalyse(a.out, a.psd)
         off = result["conditions"]["dbs_off"]
         print(f"reanalysed {a.out}: dropped {off['boundary_repeats_dropped']} repeats per run")
+    elif a.cmd == "pulses":
+        res = pulses(a.out, json.loads(a.schedule.read_text()), a.seed, a.runtime_ms, a.rec_interval_ms, a.beta_drive,
+                     timeout_s=a.timeout_s, ss_seed=a.ss_seed, ss_dir=a.ss_dir, reuse=a.reuse)
+        print(json.dumps({k: res[k] for k in ("seed", "fs_hz", "lfp_samples", "wall_s", "gpe_entrained")}))
     elif a.cmd == "pair":
         res = pair(a.out, a.seed, a.runtime_ms, a.dbs_mA, a.beta_drive, parallel=not a.serial, psd_over=a.psd,
                    ss_seed=a.ss_seed, ss_dir=a.ss_dir, timeout_s=a.timeout_s, reuse=a.reuse)
