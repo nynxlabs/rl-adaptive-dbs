@@ -3,6 +3,7 @@
 
 def test_packages_import():
     import adapters  # noqa: F401
+    import adapters.scenarios.fleming2020_selftuning  # noqa: F401
     import controllers.parkinsons.baselines  # noqa: F401
     import controllers.parkinsons.rl.ddpg  # noqa: F401
     import controllers.parkinsons.rl.sea_dbs  # noqa: F401
