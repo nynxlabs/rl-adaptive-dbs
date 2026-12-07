@@ -64,8 +64,10 @@ dependency.
 
 ## Patches
 
-There is one patch, `patches/0001-runnable-dbs-off.patch`, which `fetch.py` applies after the
-fetch. It changes 2 files and about 15 lines, and every default stays as the authors wrote it.
+There are two patches, which `fetch.py` applies in order after the fetch. Every default stays as
+the authors wrote it: without our environment variables the scripts run as published.
+
+The first, `patches/0001-runnable-dbs-off.patch`, changes 2 files and about 15 lines:
 
 - **Output folder** (`FLEMING_OUTPUT_DIR`). The script writes results to the absolute path
   `/Simulation_Output_Results/…` at the filesystem root, which a normal user can't write. We only
@@ -86,6 +88,21 @@ Seeding isn't a patch. The scripts never seed numpy's global RNG, but PyNN 0.9.4
 differ every time. `_boot.py` seeds it (`numpy.random.seed(seed)`) and then runs the script
 unchanged with `runpy`. This is our seed knob for the paper's "initial random seeds varied". The
 script's own `rngseed=3695` and the connectivity files stay fixed.
+
+The second, `patches/0002-pulse-schedule.patch`, changes only the DBS script (about 30 lines), for
+protocols other than a constant 130 Hz train (the DLEP panel below):
+
+- **LFP sampling** (`FLEMING_REC_INTERVAL_MS`, default 0.5). The recorders' interval, so the LFP can
+  be sampled faster than 2 kHz. The runner only accepts multiples of the 0.01 ms step that divide
+  the 20 ms controller period (`runner.check_rec_interval`).
+- **Pulse schedule** (`FLEMING_PULSE_SCHEDULE`, a JSON file: pulse onsets in ms after the steady
+  state, amplitude, first phase, interphase gap, second phase and its amplitude ratio). It replaces
+  the controller's train with the listed pulses, built the way the script builds its own: a cathodic
+  first phase on the cortical collaterals' extracellular signal, and the script's GPe copy of it
+  (times -1, positive values set to 100) on the GPe neurons its amplitude table entrains (4 of 100
+  at 1 mA). The controller loop still runs but never rewrites the signal. `runner.check_schedule`
+  refuses pulses before the DBS grid starts (10 ms), past the run, overlapping, or off the 0.01 ms
+  grid.
 
 ## Running
 
@@ -147,7 +164,10 @@ standard library. It calls `runner.py pair --reuse` in `.venv` (run folder
 `steady-state-ss<s>/`). The runner reuses a saved pair only when its `identity` matches: upstream
 commit, patch hashes, `runner.py` and `_boot.py` hashes, seeds, runtime, amplitude and beta drive.
 If only the PSD settings differ it re-analyses the saved `raw.npz` instead of simulating. A steady
-state is reused on the same terms (commit, patch and boot hashes, seed).
+state is reused when the commit, the boot script's hash, the seed and what the patches changed
+outside the DBS scripts all match (`runner._ss_key`): the steady-state run never reads the DBS
+scripts, so a patch to them doesn't cost a new 23 min steady state. (Steady states saved before
+this key existed are recomputed once.)
 
 `timeout_s` caps each simulation process (the runner passes it down). The runner starts each
 simulation in its own process group and kills those groups on a timeout, an error, SIGTERM or
@@ -171,6 +191,31 @@ Config keys the entry accepts:
   `dbs_on.pulse_width_us` 60, `dt_ms` 0.01, `warmup_s` 6.
 - Ours: `runtime_ms` (4800), `ss_seed` (`null` = one steady state per seed, seeded with it), `psd` (overrides),
   `timeout_s`, `out`, `reuse`.
+
+## DLEP panel (Opri et al. 2025)
+
+Entry: `extras.fleming2020.dlep_panel:dlep_lf_vs_hf`, for the panel
+`.pawtrace/papers/opri2025/panels/dlep-lf-vs-hf.yaml` (private pawtrace project). It asks whether
+this circuit produces DBS-evoked local potentials (DLEP) like the ones Opri et al. (2025, J Neural
+Eng) recorded in patients: larger and faster after 130 Hz bursts than after single 10 Hz pulses,
+ringing at 250-530 Hz, decaying before the next 10 Hz pulse.
+
+- **Protocol** (from the paper only; the authors released no code): a no-stimulation baseline,
+  then single pulses at 10 Hz, a pause, then bursts of 11 pulses at 130 Hz with 100 ms gaps. Every
+  pulse is 1 mA, 60 µs cathodic, 70 µs gap, 480 µs anodic at 1/8 amplitude (charge-balanced).
+  `paper_only` plays the paper's counts (120 pulses, 30 bursts, 3 s pauses; about 23 s of
+  simulation); `smoke` shortens them (20 pulses, 10 bursts, 1 s pauses; 5.9 s).
+- **Run:** `dlep_panel.py` (core env) builds the schedule and calls `runner.py pulses`, which runs
+  a steady state and then one DBS-script run with the schedule, the LFP sampled at 10 kHz. The
+  runner writes `lfp.npz` (repeats dropped, sample 0 at the end of the steady state) and
+  `result.json`; reuse needs the same identity, schedule and sampling included. Folder:
+  `runs/fleming2020/opri2025-dlep/`.
+- **Measures:** the core's `adapters/dlep.py` (numpy only): event-averaged LFP, a 6.7 ms
+  Savitzky-Golay drift removal, RMS over 4-20 ms, frequency from the first two peaks. Events are
+  each 10 Hz pulse, the last pulse of each burst, and sham events every 100 ms in the baseline.
+  The circuit's LFP comes from STN synaptic currents only, so there's no stimulation artifact to
+  remove. Amplitudes are in µV, reading the scripts' mV label as given; the gates only compare
+  them with each other.
 
 ## Healthy condition: what the authors' code offers
 
@@ -238,8 +283,9 @@ Fig. 2H's axis, which is labelled V²/Hz (about 6.8e-8 by eye). The V²/Hz value
 |---|---|
 | `fetch.py` | clone and verify the pinned upstream into `.upstream/`, apply `patches/` |
 | `install.sh` | fetch, environment, PyNN overlay, `nrnivmodl` |
-| `runner.py` | steady state, DBS off/on runs, PSDs (runs in `.venv`) |
+| `runner.py` | steady state, DBS off/on runs, PSDs, pulse-schedule runs (runs in `.venv`) |
 | `_boot.py` | seed numpy, then run one of the authors' scripts unchanged |
-| `panels.py` | pawtrace entry (core env, stdlib only) |
-| `patches/` | our one patch to the authors' scripts (GPL-3.0) |
+| `panels.py` | pawtrace entry for beta-healthy-pd (core env, stdlib only) |
+| `dlep_panel.py` | pawtrace entry for the Opri 2025 DLEP panel (core env; numpy and `adapters.dlep`) |
+| `patches/` | our two patches to the authors' scripts (GPL-3.0) |
 | `tests/` | fast checks: imports, pin, patch, core isolation; upstream-dependent ones skip without a fetch |

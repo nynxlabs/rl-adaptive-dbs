@@ -123,6 +123,15 @@ components:
     credit: "Fleming, Dunn & Lowery (2020), Frontiers in Neuroscience 14:166, doi:10.3389/fnins.2020.00166"
     note: Spec written from the paper only; the authors' code is not a source for it.
 
+  - id: paper.opri2025
+    name: "Opri et al. 2025 (J. Neural Eng. 22:046055), DBS-induced local evoked potentials (DLEP)"
+    kind: paper
+    mode: reference
+    spec: opri2025
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Opri, Isbaine, Borgheai, Bence, Jafari Deligani, Willie, Gross, Au Yong & Miocinovic (2025), Journal of Neural Engineering 22(4):046055, doi:10.1088/1741-2552/adf99f"
+    note: "adapters/dlep.py follows its Methods (our implementation, written from the paper only; the authors released no code). Its stimulation protocol runs on the Fleming 2020 circuit through extras/fleming2020/dlep_panel.py."
+
   - id: code.fleming2020
     name: Fleming, Dunn & Lowery 2020 model code
     kind: code
@@ -140,7 +149,7 @@ components:
     license: GPL-3.0
     path: extras/fleming2020/
     license_file: extras/fleming2020/LICENSE
-    credit: "nynxlabs LLC glue around Fleming, Dunn & Lowery (2020)'s GPL-3.0 code: fetch, install, one patch, runner, pawtrace panel entries. Install with `bash extras/fleming2020/install.sh`; the core never imports it."
+    credit: "nynxlabs LLC glue around Fleming, Dunn & Lowery (2020)'s GPL-3.0 code: fetch, install, two patches, runner, pawtrace panel entries. Install with `bash extras/fleming2020/install.sh`; the core never imports it."
 
   - id: dep.neuron
     name: NEURON 7.8.2 (simulator, extras/fleming2020 only)
