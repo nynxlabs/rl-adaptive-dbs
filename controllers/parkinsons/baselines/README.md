@@ -11,8 +11,11 @@ them.
 | `SingleThreshold` | on above a threshold, off below | Bronte-Stewart et al. 2020 | `core`, `paper.bronte-stewart2020` |
 | `DualThreshold` | hold band: ramp amplitude up above it, down below it, hold inside (or on/off with hysteresis) | Bronte-Stewart et al. 2020 (in place of Velisar 2019, which is subscription-only) | `core`, `paper.bronte-stewart2020` |
 | `ProportionalController`, `PIController` | P / PI on amplitude, frequency or pulse width, with output clamps, a rate limit and conditional-integration anti-windup | Su et al. 2019, Zhu et al. 2021; control law from textbook control theory | `core`, `paper.su2019`, `paper.zhu2021` |
+| `SelfTuningController` (`self_tuning.py`) | Fleming et al. 2020 Eq. (9): amplitude mu = theta x beta ARV, with the gain theta adapting (tau_theta dtheta/dt = half-wave rectified error - sigma theta), or held fixed (their proportional comparators), or 0 (DBS off). Logs theta and mu every call (`last`) | Fleming, Orłowski, Lowery & Chaillet 2020 (CC BY), from the paper only; gap fills in our pawtrace ledger | `controller.fleming2020selftuning` |
 
-We cite only CC BY papers and general control theory here.
+We cite only CC BY papers and general control theory here. The self-tuning controller is the one
+baseline that follows a paper's equations and values (tau_theta = 0.1 s, sigma = 0.00875); its
+scenarios and measures are in `adapters/scenarios/fleming2020_selftuning.py`.
 
 ## Parameters
 

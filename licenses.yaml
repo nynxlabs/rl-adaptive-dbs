@@ -132,6 +132,35 @@ components:
     credit: "Opri, Isbaine, Borgheai, Bence, Jafari Deligani, Willie, Gross, Au Yong & Miocinovic (2025), Journal of Neural Engineering 22(4):046055, doi:10.1088/1741-2552/adf99f"
     note: "adapters/dlep.py follows its Methods (our implementation, written from the paper only; the authors released no code). Its stimulation protocol runs on the Fleming 2020 circuit through extras/fleming2020/dlep_panel.py."
 
+  - id: paper.fleming2020selftuning
+    name: "Fleming, Orłowski, Lowery & Chaillet 2020 (Front. Neurosci. 14:639), self-tuning DBS controller"
+    kind: paper
+    mode: reference
+    spec: fleming2020selftuning
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Fleming, Orłowski, Lowery & Chaillet (2020), Frontiers in Neuroscience 14:639, doi:10.3389/fnins.2020.00639"
+    note: Spec written from the paper only (clean room); the authors' code is not a source for it.
+
+  - id: controller.fleming2020selftuning
+    name: Self-tuning DBS controller and its scenario runner (Fleming et al. 2020)
+    kind: controller
+    mode: own
+    license: Apache-2.0
+    path: controllers/parkinsons/baselines/self_tuning.py
+    spec: fleming2020selftuning
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Method: Fleming, Orłowski, Lowery & Chaillet (2020), CC BY. Our implementation, written from the paper only; the scenarios and measures are in adapters/scenarios/fleming2020_selftuning.py."
+
+  - id: code.self-tuning-control
+    name: Firing-rate model code linked by Fleming, Orłowski, Lowery & Chaillet 2020
+    kind: code
+    mode: excluded
+    license: none
+    source: https://github.com/silvanx/self-tuning-control
+    credit: Orłowski, Chaillet and co-authors
+    until: "the rights holders grant use in writing; even then not for the clean-room rebuild of this paper"
+    note: "Named in the paper's Data Availability statement. No license as far as we know; we haven't opened it, since this paper is a clean-room rebuild."
+
   - id: code.fleming2020
     name: Fleming, Dunn & Lowery 2020 model code
     kind: code
