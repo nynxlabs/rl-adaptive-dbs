@@ -147,6 +147,14 @@ def test_timeout_kills_the_whole_child_tree(tmp_path, monkeypatch):
         assert not state.exists() or state.read_text().split()[2] == "Z", pid
 
 
+@needs_upstream
+def test_workdir_is_absolute_so_paths_survive_the_scripts_cwd(tmp_path, monkeypatch):
+    import runner
+    monkeypatch.chdir(tmp_path)
+    out = runner.workdir(Path("runs") / "x")
+    assert out.is_absolute() and out == (tmp_path / "runs" / "x").resolve()
+
+
 def test_core_isolation_still_holds():
     sys.path.insert(0, str(ROOT / "tests"))
     try:

@@ -93,7 +93,9 @@ def check() -> list[str]:
 
 # -- work folders ------------------------------------------------------------------------------
 def workdir(path: Path) -> Path:
-    """A folder whose entries are symlinks to the upstream checkout (minus .git)."""
+    """A folder whose entries are symlinks to the upstream checkout (minus .git), as an absolute path:
+    the scripts run with this folder as their cwd, so every path handed to them must not be relative."""
+    path = Path(path).resolve()
     path.mkdir(parents=True, exist_ok=True)
     for src in UPSTREAM.iterdir():
         dst = path / src.name
