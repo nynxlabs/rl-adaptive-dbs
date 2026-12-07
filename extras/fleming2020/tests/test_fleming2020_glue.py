@@ -275,6 +275,17 @@ def test_steady_state_key_ignores_dbs_script_patches(tmp_path, monkeypatch):
         path.write_bytes(orig + b"\n# edited\n")
         assert (runner._ss_key(0) == key) is same, name
         path.write_bytes(orig)
+    # a file a patch creates is untracked (git apply), yet still part of the key
+    extra = tmp_path / "patches"
+    extra.mkdir()
+    for p in fetch.patches():
+        (extra / p.name).write_bytes(p.read_bytes())
+    (extra / "0099-new-file.patch").write_text("--- /dev/null\n+++ b/new_data.txt\n@@ -0,0 +1 @@\n+x\n")
+    monkeypatch.setattr(fetch, "PATCHES", extra)
+    (copy / "new_data.txt").write_text("x\n")
+    with_new = runner._ss_key(0)
+    (copy / "new_data.txt").write_text("y\n")
+    assert runner._ss_key(0) != with_new
 
 
 @needs_upstream
@@ -300,3 +311,10 @@ def test_dlep_panel_builds_the_papers_protocol():
     assert s["phase2_ratio"] == pytest.approx(0.06 / 0.48)
     assert plan["runtime_ms"] % 20 == 0 and plan["runtime_ms"] > ev["hf"][-1] + 95
     assert max(ev["sham"]) + 95 < min(s["onsets_ms"])  # sham epochs end before any pulse
+
+
+def test_dlep_panel_refuses_unknown_config_keys():
+    pytest.importorskip("numpy")
+    from extras.fleming2020 import dlep_panel
+    with pytest.raises(ValueError, match="lf_pulse"):
+        dlep_panel.schedule({"lf_pulse": 20})

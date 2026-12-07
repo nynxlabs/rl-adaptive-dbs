@@ -131,10 +131,24 @@ DBS_SCRIPTS = (DBS_SCRIPT, "run_CBG_Model_Frequency_Modulation_Controller.py")
 def _ss_key(seed: int) -> dict:
     """What a steady state depends on: the pin, what the patches changed outside the DBS scripts
     (the steady-state script and anything it could read), the seeding boot script."""
-    diff = subprocess.run(["git", "diff", "--binary", "HEAD", "--", "."] + [f":!{s}" for s in DBS_SCRIPTS],
-                          cwd=UPSTREAM, capture_output=True, check=True).stdout
-    return {"commit": fetch.COMMIT, "patched_sha256": hashlib.sha256(diff).hexdigest(),
-            "boot_sha256": _sha256(BOOT), "seed": int(seed)}
+    h = hashlib.sha256(subprocess.run(["git", "diff", "--binary", "HEAD", "--", "."] + [f":!{s}" for s in DBS_SCRIPTS],
+                                      cwd=UPSTREAM, capture_output=True, check=True).stdout)
+    # `git apply` leaves files a patch creates untracked, outside `git diff`: hash them too
+    for name in sorted(_files_patches_create()):
+        if name not in DBS_SCRIPTS:
+            h.update(b"\0" + name.encode() + b"\0" + (UPSTREAM / name).read_bytes())
+    return {"commit": fetch.COMMIT, "patched_sha256": h.hexdigest(), "boot_sha256": _sha256(BOOT), "seed": int(seed)}
+
+
+def _files_patches_create() -> set:
+    """Paths the patches add (a `--- /dev/null` hunk header), relative to the upstream root."""
+    created = set()
+    for p in fetch.patches():
+        lines = p.read_text().splitlines()
+        for a, b in zip(lines, lines[1:]):
+            if a.startswith("--- /dev/null") and b.startswith("+++ b/"):
+                created.add(b[len("+++ b/"):].strip())
+    return created
 
 
 def require_current_patches() -> None:

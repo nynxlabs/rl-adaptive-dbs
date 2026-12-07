@@ -99,7 +99,7 @@ protocols other than a constant 130 Hz train (the DLEP panel below):
   state, amplitude, first phase, interphase gap, second phase and its amplitude ratio). It replaces
   the controller's train with the listed pulses, built the way the script builds its own: a cathodic
   first phase on the cortical collaterals' extracellular signal, and the script's GPe copy of it
-  (times -1, positive values set to 100) on the GPe neurons its amplitude table entrains (4 of 100
+  (times -1, positive values set to 100; the second phase left out, since the script drives GPe only at 0 or 100) on the GPe neurons its amplitude table entrains (4 of 100
   at 1 mA). The controller loop still runs but never rewrites the signal. `runner.check_schedule`
   refuses pulses before the DBS grid starts (10 ms), past the run, overlapping, or off the 0.01 ms
   grid.
@@ -216,6 +216,9 @@ ringing at 250-530 Hz, decaying before the next 10 Hz pulse.
   The circuit's LFP comes from STN synaptic currents only, so there's no stimulation artifact to
   remove. Amplitudes are in µV, reading the scripts' mV label as given; the gates only compare
   them with each other.
+- **Memory:** at 10 kHz the script's other recordings (the soma voltages of every population but
+  the STN, which it clears at each controller call) build up for the whole run: about 1.1 GB more
+  per process for the paper's 23 s protocol. pawtrace runs seeds one after another, so that fits.
 
 ## Healthy condition: what the authors' code offers
 

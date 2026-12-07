@@ -1,5 +1,5 @@
 diff --git a/run_CBG_Model_Amplitude_Modulation_Controller.py b/run_CBG_Model_Amplitude_Modulation_Controller.py
-index 7521ece..e1ee7b7 100644
+index 7521ece..a60d3cc 100644
 --- a/run_CBG_Model_Amplitude_Modulation_Controller.py
 +++ b/run_CBG_Model_Amplitude_Modulation_Controller.py
 @@ -130,7 +130,7 @@ if __name__ == '__main__':
@@ -11,13 +11,13 @@ index 7521ece..e1ee7b7 100644
  	OUTPUT_ROOT = os.environ.get('FLEMING_OUTPUT_DIR', '/Simulation_Output_Results')
  	Pop_size = 100
  	
-@@ -429,6 +429,33 @@ if __name__ == '__main__':
+@@ -429,6 +429,34 @@ if __name__ == '__main__':
  		# Hold a reference to the signal as a numpy array, and append to list of GPe stimulation signals
  		updated_GPe_DBS_signal.append(GPe_DBS_Signal_neuron[i].as_numpy())
  	
 +	# Pulse schedule (FLEMING_PULSE_SCHEDULE, a JSON file): replaces the controller's 130 Hz train with
 +	# the listed pulses, built with the script's own conventions (cathodic first phase on the
-+	# collaterals; the GPe copy of it, *-1 and >0 -> 100, on the GPe neurons the amplitude entrains).
++	# collaterals; the GPe copy of its first phase, *-1 and >0 -> 100, on the GPe neurons the amplitude entrains).
 +	pulse_schedule_file = os.environ.get('FLEMING_PULSE_SCHEDULE')
 +	if pulse_schedule_file:
 +		import json
@@ -37,6 +37,7 @@ index 7521ece..e1ee7b7 100644
 +		GPe_pulse_signal = updated_DBS_signal.copy()
 +		GPe_pulse_signal *= -1
 +		GPe_pulse_signal[GPe_pulse_signal>0] = 100
++		GPe_pulse_signal[GPe_pulse_signal<0] = 0		# the second phase: the script's GPe drive is 0 or 100 only
 +		num_GPe_Neurons_entrained = int(np.interp(pulse_amp, interp_DBS_amplitudes, interp_collaterals_entrained))
 +		for i in range(0, Pop_size):
 +			updated_GPe_DBS_signal[i][:] = GPe_pulse_signal if i in GPe_stimulation_order[:num_GPe_Neurons_entrained] else 0
@@ -45,7 +46,7 @@ index 7521ece..e1ee7b7 100644
  	# Initialise STN LFP list
  	STN_LFP = []
  	STN_LFP_AMPA = []
-@@ -478,7 +505,7 @@ if __name__ == '__main__':
+@@ -478,7 +506,7 @@ if __name__ == '__main__':
  		DBS_amp = controller.update(state_value=lfp_beta_average_value, current_time=simulator.state.t)
  		
  		# Update the DBS Signal

@@ -46,7 +46,7 @@ DEFAULTS = {
     "rec_interval_ms": 0.1,       # LFP sampled at 10 kHz (the scripts' 2 kHz is too coarse for 250-530 Hz)
     "seed_steady_state": None,    # None: one steady state per seed
     "beta_drive": "constant",
-    "timeout_s": 5400.0,
+    "timeout_s": 9000.0,          # per simulation; the paper's protocol is about 23 s of simulation (~1.5 h)
     "out": None,
     "reuse": True,
     "dlep": {},                   # overrides for adapters.dlep.DlepSettings
@@ -55,6 +55,9 @@ DEFAULTS = {
 
 def schedule(config: dict) -> dict:
     """The pulse onsets (ms after the steady state) and the event times each measure averages over."""
+    unknown = set(config or {}) - set(PROTOCOL) - set(DEFAULTS)
+    if unknown:  # a misspelt key would otherwise run the default (the full protocol)
+        raise ValueError(f"unknown panel config keys: {sorted(unknown)}")
     p = {**PROTOCOL, **{k: v for k, v in (config or {}).items() if k in PROTOCOL}}
     c = {**DEFAULTS, **{k: v for k, v in (config or {}).items() if k in DEFAULTS}}
     t = float(c["baseline_ms"])
