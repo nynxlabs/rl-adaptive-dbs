@@ -161,6 +161,35 @@ components:
     until: "the rights holders grant use in writing; even then not for the clean-room rebuild of this paper"
     note: "Named in the paper's Data Availability statement. No license as far as we know; we haven't opened it, since this paper is a clean-room rebuild."
 
+  - id: paper.biswas2024
+    name: "Biswas & An 2024 (arXiv 2407.17756), neuromorphic LIF DBS controllers"
+    kind: paper
+    mode: reference
+    spec: biswas2024
+    rights: {license: CC-BY-NC-SA-4.0, ai_tools: allowed}
+    credit: "Ananna Biswas and Hongyu An (2024), Preliminary Results of Neuromorphic Controller Design and a Parkinson's Disease Dataset Building for Closed-Loop Deep Brain Stimulation, arXiv:2407.17756"
+    note: "Read for its methods and numbers only; none of its text or figures is copied (NC-SA covers those). The authors released no code."
+
+  - id: controller.biswas2024
+    name: On-off and dual LIF DBS controllers and their comparison runner (Biswas & An 2024)
+    kind: controller
+    mode: own
+    license: Apache-2.0
+    path: controllers/parkinsons/neuromorphic/lif.py
+    spec: biswas2024
+    rights: {license: CC-BY-NC-SA-4.0, ai_tools: allowed}
+    credit: "Method: Biswas & An (2024). Our implementation from the paper's equations and tables; the comparison and its measures are in adapters/scenarios/biswas2024.py, the beta ARV readout in adapters/beta_arv.py."
+
+  - id: data.pesd
+    name: PESD, Parkinson's Electrophysiological Signal Dataset (Brain-Inspired AI Lab, Michigan Tech)
+    kind: data
+    mode: linked
+    license: CC0-1.0
+    source: https://github.com/Brain-Inspired-AI-Lab/Parkinson-Electrophysiological-Signal-Dataset-PESD
+    commit: f976b8babd4c2ca392f4123af86a824810f5cea5
+    credit: "Brain-Inspired AI Lab, Michigan Tech; the dataset asks users to cite Biswas & An (2024), arXiv:2407.17756"
+    note: "About 770 MB; cloned by the user, never copied into this repo. adapters/datasets/pesd.py reads it to check our beta ARV readout."
+
   - id: code.fleming2020
     name: Fleming, Dunn & Lowery 2020 model code
     kind: code
@@ -215,7 +244,7 @@ components:
     credit: NeuralEnsemble developers; python-quantities developers
 
   - id: dep.scipy
-    name: SciPy 1.4.1 (extras/fleming2020 only)
+    name: "SciPy (the core's optional `signal` extra, for the beta ARV readout and .mat datasets; 1.4.1 in extras/fleming2020)"
     kind: library
     mode: linked
     license: BSD-3-Clause

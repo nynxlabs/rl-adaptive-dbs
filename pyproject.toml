@@ -13,6 +13,8 @@ dependencies = [
 [project.optional-dependencies]
 # RL controllers (SEA-DBS's actor, critic and predictive model need autograd)
 rl = ["torch>=2.9"]
+# signal processing for LFP readouts (adapters/beta_arv.py: Chebyshev band-pass, Welch PSD) and .mat datasets
+signal = ["scipy>=1.13"]
 
 [dependency-groups]
 dev = [
@@ -23,6 +25,8 @@ dev = [
     "pyyaml>=6.0.3",
     # the tests cover the RL controllers too
     "rl-adaptive-dbs[rl]",
+    # and the signal readouts
+    "rl-adaptive-dbs[signal]",
 ]
 
 # uv installs the CPU-only torch build (no CUDA download); pip users get torch from PyPI.

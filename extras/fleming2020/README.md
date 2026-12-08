@@ -538,3 +538,31 @@ Fig. 2H's axis, which is labelled V²/Hz (about 6.8e-8 by eye). The V²/Hz value
 | `plant_smoke.py` | drive the plant through a fixed plan (wiring checks, calibration) |
 | `patches/` | our three patches to the authors' scripts (GPL-3.0) |
 | `tests/` | fast checks: imports, pin, patches, core isolation, the plant against a fake model (`fake_driver.py`); upstream-dependent ones skip without a fetch |
+
+## Biswas & An 2024 panels (neuromorphic LIF controllers)
+
+Entry: `extras.fleming2020.biswas2024_panel:comparison`, for the panels
+`.pawtrace/papers/biswas2024/panels/onoff-lif.yaml` and `dual-lif.yaml` (private pawtrace
+project). The paper (arXiv 2407.17756) runs an on-off and a dual LIF amplitude controller on this
+circuit for 30 s and compares them with DBS off and open-loop DBS at 2.5 mA.
+
+- **Thin glue:** the controllers (`controllers/parkinsons/neuromorphic/lif.py`), the runs and the
+  measures (`adapters/scenarios/biswas2024.py`) are the core's, written from the paper only. This
+  module hands the core runner the self-tuning entry's `FlemingPlant` factory with a 30 s run
+  length and its own model folders (`runs/fleming2020/biswas2024/model/`). Runs are saved in
+  `runs/biswas2024/` and reused by both panels.
+- **Drive:** the constant beta level ("high", 0.245 nA). The paper doesn't say how beta varies;
+  the authors' burst modulation isn't available on the stepping plant (see § Drive levels).
+- **Biomarker:** the script's own beta ARV, read as uV with `to_uV = 1000`. The core's readout
+  (`adapters/beta_arv.py`) computes the same biomarker from an LFP stream and reproduces the
+  PESD dataset, which the paper's lab generated from this model, to about 1e-4.
+- **One run per process:** each 30 s run takes hours on this model, so run the controllers side by
+  side, one process each, from one `heavy` job, then let `pawtrace run` score the saved runs:
+
+```bash
+uv run python -m extras.fleming2020.biswas2024_panel \
+    --panel .pawtrace/papers/biswas2024/panels/dual-lif.yaml --config paper_only --seed 0 --only onoff_lif
+```
+
+Labels: `off`, `open_loop`, `onoff_lif`, `dual_lif`, `dual_lif_reset` (the dual panel's second
+reading of the decrease).

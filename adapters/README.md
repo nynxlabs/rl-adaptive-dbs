@@ -15,6 +15,9 @@ Each side declares what it has or needs, and the adapter refuses a pair that doe
 | `pairing.py` | `check_pair` (lists every mismatch), `Adapter` (refuses mismatched pairs, then runs them), `Trace` |
 | `pulses.py` | `PulseClock`: pulse times from a stimulation state, phase kept across steps |
 | `metrics.py` | the shared metrics: biomarker mean and suppression against no stimulation, time-on fraction, mean frequency / amplitude while on, pulse rate, energy (Σ I²·PW per second over delivered pulses) |
+| `beta_arv.py` | the beta ARV readout from an LFP stream (Chebyshev band-pass centred on the spectral peak, rectified, averaged over an epoch), every detail a keyword; needs the `signal` extra (scipy) |
+| `datasets/pesd.py` | the PESD dataset (CC0, linked, cloned by you): loader and the check of our readout against its own ARV |
+| `scenarios/biswas2024.py` | the 30 s controller comparison of Biswas & An 2024 (off, open loop 2.5 mA, on-off and dual LIF) on any amplitude plant, through `run_scenario`; MSE, power and suppression efficiency in every reading the paper leaves open |
 | `scenarios/fleming2020_selftuning.py` | the three 130 s scenarios of Fleming et al. 2020 (target, beta and impedance changes) as data, `run_scenario` (per-step log written to disk as it runs, finished runs reused), Eq. (10) MSE and Eq. (11) power under both readings, and the Table 2 panel series |
 
 ## What each side declares

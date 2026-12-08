@@ -18,6 +18,7 @@ No simulated circuit runs yet. The interfaces, the conventional baselines and a 
 
 - **`plants/`** — simulated circuits, each rebuilt from its paper, with tests and a record of where every parameter comes from.
 - **`controllers/parkinsons/rl/`** — the published RL controllers.
+- **`controllers/parkinsons/neuromorphic/`** — spiking and leaky integrate-and-fire (LIF) controllers, starting with the on-off and dual LIF controllers of Biswas & An (2024).
 - **`controllers/parkinsons/baselines/`** — conventional controllers: no stimulation, continuous DBS, and closed-loop rules such as threshold and proportional–integral control.
 - **`adapters/`** — the glue that lets each controller run on every circuit its signals line up with.
 
