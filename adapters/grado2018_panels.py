@@ -153,6 +153,19 @@ def f_star(config: dict, seed: int, sw: dict) -> dict:
     return {"theta": cands[b], "f": float(means[b]), "means": means, "cands": cands}
 
 
+def _thermostat(thr: np.ndarray, beta: np.ndarray, f_star: float, off: float) -> dict:
+    """claim.thermostat on the threshold slice at the optimal phase and amplitude: for thresholds
+    between the floor (f* + 1 dB) and DBS off (- 1 dB), how far the achieved beta power sits from
+    the threshold (max |beta - threshold|), and the slope of beta against threshold there."""
+    band = (thr >= f_star + 1.0) & (thr <= off - 1.0) & np.isfinite(beta)
+    n = int(band.sum())
+    if n < 3:
+        return {"thermostat_band_n": n, "thermostat_max_gap_db": float("nan"), "thermostat_slope": float("nan")}
+    gap = np.abs(beta[band] - thr[band])
+    return {"thermostat_band_n": n, "thermostat_max_gap_db": float(gap.max()),
+            "thermostat_slope": float(np.polyfit(thr[band], beta[band], 1)[0])}
+
+
 def fig7(config: dict, seed: int) -> dict:
     sw = run_sweep(config, seed)
     fs_ = f_star(config, seed, sw)
@@ -169,6 +182,7 @@ def fig7(config: dict, seed: int) -> dict:
         "beta_off_db": off["off"]["mean_db"], "beta_cdbs_db": off["cdbs_2.37ma"]["mean_db"],
         "threshold_flat_fraction": float(np.mean(thr_slice <= np.nanmin(thr_slice) + 1.0)),
         "sweep_sd_db": float(np.nanstd(beta)),
+        **_thermostat(axes[1], thr_slice, fs_["f"], off["off"]["mean_db"]),
     }
     return {
         "phase_slice": {"x": axes[0].tolist(), "y": beta[:, j, l].tolist(), "kind": "curve"},
