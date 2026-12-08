@@ -92,9 +92,14 @@ def check_sample(s: Sample, readout: BetaArv | None = None, every: int = 10) -> 
     ends = s.call_ends()
     idx = np.arange(0, ends.size, every)
     idx = idx[ends[idx] >= f.n_window]
+    if idx.size == 0:
+        raise ValueError(f"{s.group} seed {s.seed}: no call has a full {f.window_s:g} s window")
     ours = f.series(s.lfp_mV, ends[idx])
     ref = s.arv_mV[idx]
-    rel = np.abs(ours - ref) / np.abs(ref)
+    keep = ref != 0  # a zero reference ARV (silent LFP) has no relative error
+    rel = np.abs(ours[keep] - ref[keep]) / np.abs(ref[keep])
+    if rel.size == 0:
+        raise ValueError(f"{s.group} seed {s.seed}: the dataset's ARV is zero on every checked call")
     first = int(np.argmax(s.lfp_mV != 0))
     return {"group": s.group, "seed": s.seed, "n_calls": int(s.arv_mV.size), "n_lfp": int(s.lfp_mV.size),
             "run_s": s.arv_mV.size * 0.02, "pre_s": (int(ends[0]) - SAMPLES_PER_CALL) / FS_HZ,

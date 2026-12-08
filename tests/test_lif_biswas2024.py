@@ -58,6 +58,14 @@ def test_on_off_each_call_adds_the_same_increment_while_arv_is_high():
     assert steps == pytest.approx([rise_per_call(0.2)] * 10, rel=1e-12)
 
 
+def test_on_off_never_falls_far_above_target():
+    # Eq. (1) turns negative once the ARV exceeds the target by more than R*I (2.5 uV); the
+    # paper says "increments", so the rate is floored at 0 there and the amplitude holds.
+    c = LifController.on_off(amp_start_mA=1.0)
+    assert dv_dt(10.0, UPPER) < 0
+    assert c.act(obs(10.0)).amplitude == pytest.approx(1.0)
+
+
 @pytest.mark.parametrize("amp_start", [0.0, 1.0])
 def test_on_off_holds_amplitude_below_target(amp_start):
     c = LifController.on_off(amp_start_mA=amp_start)

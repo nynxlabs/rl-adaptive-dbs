@@ -191,7 +191,11 @@ def test_run_comparison_wires_the_runner_and_reuses_saved_runs(tmp_path):
         return FakePlant(seed=0, counter=counter)
 
     config = {"to_uV": 1000, "duration_s": 1.0, "run_dir": str(tmp_path),
-              "controllers": ["onoff_lif", "dual_lif"]}
+              "controllers": ["onoff_lif", "dual_lif"], "run_missing": True}
+
+    # scoring only loads by default: with no saved runs every run is missing and nothing runs
+    empty = run_comparison({**config, "run_missing": False}, seed=3, plant_factory=factory)
+    assert empty["runs"]["y"] == [0.0] * 4 and counter["steps"] == 0
 
     series = run_comparison(config, seed=3, plant_factory=factory)
 

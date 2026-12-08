@@ -29,6 +29,9 @@ What it leaves open, and our readings (pawtrace ledger biswas2024, each a constr
   the current resets to the minimum (V_leak read as 0 mA), the "reset to V_leak" sentence.
 - `amp_start_mA=0` (gap.lif_initial): DBS starts off.
 - `control_period_s=0.02` (gap.control_period, cited work: Fleming, Dunn & Lowery 2020).
+- Above the upper target the current never falls: (1) turns negative once the ARV exceeds the
+  target by more than R*I (2.5 uV here, ~10x the plant's untreated ARV), and the paper only says
+  "increments", so the rate is floored at 0 there.
 - Threshold tests are strict (">" increments, "<" decreases); an ARV exactly at a target holds.
 
 The plant's ARV units -> uV scale is `to_uV` (the plant states it). Our implementation, from the
@@ -159,7 +162,7 @@ class LifController:
         if x1_uV is not None:
             if x1_uV > self.upper_uV:
                 fired, dvdt = 1, self.dv_dt(x1_uV, self.upper_uV)
-                rate = dvdt / self.r_ohm
+                rate = max(dvdt / self.r_ohm, 0.0)  # "increments": never down while above
                 raw = self.amp + rate * self.dt if self.law == "rate" else rate
             elif self.kind == "dual" and x1_uV < self.lower_uV:
                 fired, dvdt = -1, self.dv_dt(x1_uV, self.lower_uV)

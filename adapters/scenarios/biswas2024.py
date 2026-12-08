@@ -103,7 +103,7 @@ DEFAULTS: dict[str, Any] = {
     "se_numerator": "printed",         # gap.se_reading
     "se_denominator": "uW_pulse",      # gap.se_reading
     "variants": {},                    # extra controllers: label -> overrides of the LIF settings
-    "run_dir": "runs/biswas2024", "run_missing": True,
+    "run_dir": "runs/biswas2024", "run_missing": False,
 }
 
 _LIF_KEYS = ("tau_m_s", "r_ohm", "i_mA", "law", "decrease", "amp_start_mA", "amplitude_range_mA")
@@ -206,6 +206,9 @@ def amplitude_at(r: ScenarioResult | None, t_s: float) -> float:
     if r is None:
         return math.nan
     t0, amp = r.column("t_s"), r.column("delivered_mA")
+    period = float(np.median(np.diff(t0))) if t0.size > 1 else 0.0
+    if t0.size == 0 or t_s > t0[-1] + period + 1e-9:
+        return math.nan  # past the run's end (an unfinished run): nothing was delivered
     i = int(np.searchsorted(t0, t_s + 1e-9, side="right")) - 1
     return float(amp[i]) if 0 <= i < amp.size else math.nan
 
