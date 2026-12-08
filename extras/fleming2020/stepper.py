@@ -278,4 +278,11 @@ def connect(cortical_pop, controller_call_times, dt: float, rec_interval_ms: flo
     stepper = Stepper(fd_in, fd_out, cortical_pop, float(controller_call_times[0]), dt, drive0,
                       rec_interval_ms, bounded)
     stepper.controller = ExternalController(stepper)
+    # NEURON's ParallelContext watchdog (default 20 s) aborts the process when simulated time
+    # hasn't moved for that long, which also counts the time we block on the parent for the next
+    # command; a slow or briefly starved parent then kills the model ("nrn_timeout t=..." and exit
+    # -11). The parent already bounds every exchange (plant.py ``timeout_s_per_sim_ms``), so the
+    # watchdog only adds false kills here.
+    from neuron import h
+    h.ParallelContext().timeout(0)
     return stepper
