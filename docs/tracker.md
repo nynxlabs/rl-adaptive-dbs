@@ -19,7 +19,7 @@ paper's pawtrace spec (`.pawtrace/papers/<paper>/spec.yaml`, private), never her
 | Join, Orłowski, Chaillet, Lowery, Mounier & Fliess 2026 model-free iP controller on the Holgado STN-GPe rate model (HAL hal-05551494, CC BY) | paper-only stage frozen (tag `join2026-paper-only-first-pass`): plant `plants/parkinsons/holgado2010/`, controller `controllers/parkinsons/baselines/model_free_ip.py`, readout `adapters/beta_p2p.py`, panels `adapters/join2026_panels.py`; 24 of 29 text gates (seed 0; Scenario 3, the only noisy one, also on seed 1; the paper prints no result numbers). Beta suppressed and the 50 Hz gamma kept in all three scenarios; our closed loop doesn't reach the setpoint within 5 s (the F-estimator's form isn't printed: reading Eq. 2 as an 800 ms window instead gives 28/29). Figure comparisons wait for Devin's review; questions wait for the authors |
 | Other controllers on the Fleming circuit | not started: baselines and SEA-DBS can now pair with `FlemingPlant` |
 | Adapter interfaces, mock plant (a test double), baselines, SEA-DBS skeleton | done: `adapters/`, `plants/mock/`, `controllers/parkinsons/baselines/`, `controllers/parkinsons/rl/sea_dbs/` (skeleton, no training) |
-| Detorakis 2015 delayed neural field STN-GPe plant + proportional controller (`plants/parkinsons/detorakis2015/`, `FieldProportional`) | first runs on all five protocols, every text/table gate scored; the plant oscillates in beta at 15 Hz, not the paper's ~19 Hz, and k_c = 2 leaves a smaller limit cycle; questions wait for the maintainers and the authors |
+| Detorakis 2015 delayed neural field STN-GPe plant + proportional controller (`plants/parkinsons/detorakis2015/`, `FieldProportional`) | paper-only stage frozen (tag `detorakis2015-paper-only-best-effort`): 25 of 31 text/table gates on two seeds; beta rhythm at ~17 Hz vs the paper's ~19; protocols B, C, D pass; questions wait for the authors |
 | Baseline paper presets, Mehregan and Nguyen controllers, RL training | not started (presets come from each paper's spec; training waits on a real plant) |
 
 ## Rules carried forward
@@ -51,10 +51,11 @@ test, or a run, and then moved to the paper's ledger.
   stimulated biomarker never returns: on the mock plant, a 25th-75th percentile dual-threshold
   band lies above every stimulated level, so amplitude mode only ramps down. Check each plant
   before using the default percentiles, and prefer a paper's own preset when its spec has one.
-- **Detorakis 2015 loop delay.** At the printed axonal velocities our neural field oscillates at
-  15 Hz; scaling every delay by 0.65 gives the printed ~19 Hz. Hypothesis to check with the
-  authors: the paper's delays on its 60-node grid were shorter than distance / velocity suggests.
-  A delay-scaled config runs as a labelled deviation on fresh seeds, not as the default.
+- **Detorakis 2015 loop delay.** With the kernel widths read on each population's own length our
+  neural field oscillates at ~17 Hz at the printed velocities, not ~19. The gap is one Euler step of
+  loop delay: rounding delays down or reading the delayed term at t + dt - d gives 17.5 or 18.6 Hz.
+  Hypothesis to check with the authors: how delays were turned into steps on the 60-node grid. The
+  earlier delay-scaling idea (every delay x 0.65) is no longer proposed.
 - **SEA-DBS gaps outside the spec.** Building the skeleton turned up three details the spec
   doesn't list yet: the order of the three gradient steps in an update, the form of a_t the
   predictive model takes, and where the action enters the critic

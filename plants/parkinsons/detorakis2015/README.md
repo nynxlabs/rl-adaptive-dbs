@@ -14,7 +14,7 @@ the 10 mm gap. Each node relaxes toward a sigmoid of its delayed synaptic input:
     tau_i dz_i/dt = -z_i + S_i( sum_j int w_ij(r, r') z_j(r', t - |r - r'|/c_j) dr' + I_i(r, t) )
 
 Gaussian STN-GPe kernels, a sparse GPe-GPe kernel, axonal delays of about 5 ms (STN to GPe) and
-10 ms (GPe to STN), noisy cortical and striatal inputs, forward Euler at 1 ms. Stimulation is a
+9 ms (GPe to STN), noisy cortical and striatal inputs, forward Euler at 1 ms. Stimulation is a
 rate `u(r, t)` added to the STN input through a light gain `alpha(r)` (optogenetics).
 
 The closed-loop controller from the same paper is
@@ -40,8 +40,12 @@ This plant takes a continuous rate input, not pulses, so it is not wired to the 
 
 ## Gaps we filled
 
-The paper leaves the grid, the delay rounding, the noise, the initial history and the units of
-the kernel widths open, and its printed kernel arguments need a reading (we use topographic
-bands). Every value cites its item in our pawtrace spec; the choices and their reasons are in the
-spec's ledger. At the printed values our build oscillates robustly in the beta band but at
-~15 Hz, below the paper's ~19 Hz; see `docs/tracker.md`.
+The paper leaves the grid, the delay discretization, the noise, the initial history and the length
+scale of the kernel widths open, and its printed kernel arguments need a reading (we use
+topographic bands on the block diagonal). We read the kernel widths on each population's own
+[0, 1] (2.5 mm): that is the scale on which the printed Gaussian reproduces the paper's printed
+GPe-GPe norm (0.954 against 0.95). Every value cites its item in our pawtrace spec; the choices,
+the other readings the text allows (each still runnable through a `Params` switch) and their
+effect are in the spec's ledger. At the printed values our build oscillates in the beta band at
+~17 Hz, below the paper's ~19 Hz; one Euler step of loop delay is the whole gap. See
+`docs/tracker.md`.
