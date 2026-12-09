@@ -34,7 +34,7 @@ from plants.parkinsons.detorakis2015 import (
     w22_l2_norm,
 )
 
-PARAM_KEYS = ("quadrature", "sigma_units", "delay_rounding", "mu2_mm", "m", "dt")
+PARAM_KEYS = ("quadrature", "sigma_units", "delay_rounding", "mu2_mm", "m", "dt", "delay_index", "w22_norm", "noise_units")
 
 
 def _log(msg: str) -> None:

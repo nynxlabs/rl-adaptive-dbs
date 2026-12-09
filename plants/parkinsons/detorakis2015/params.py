@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 L_MM = 15.0  # geom.domain: Omega = [0, 15] mm, normalized to [0, 1] (sim.space)
+POP_MM = 2.5  # geom.domain: Omega1 = [0, 2.5] mm, Omega2 = [12.5, 15] mm, one population's length
 
 
 @dataclass(frozen=True)
@@ -26,18 +27,20 @@ class Params:
     K12: float = 30.0
     K21: float = 38.0
     K22: float = 2.55
-    # par.sigma: variances; ledger gap.sigma_units reads them on the normalized interval
+    # par.sigma: variances; ledger gap.sigma_units reads them on one population's own [0, 1]
+    # ("population"), from the printed l2 ||w22|| = 0.95 (claim.w22_norm)
     sigma12: float = 0.03
     sigma21: float = 0.03
     sigma22: float = 0.015
     # par.velocity, normalized (Table 2), per ms; delays d_j = |r - r'| / c_j (eq.delay)
     c1: float = 0.166
     c2: float = 0.09
-    # geom.domain / geom.centers (mm); mu2 as printed (13.25; ledger gap.mu2)
+    # geom.domain / geom.centers (mm); mu2 = 13.75, the centre of the printed Omega2 (ledger gap.mu2),
+    # so the STN-GPe bands lie on the block diagonal as Fig. 2 (left) draws them
     omega1_mm: tuple[float, float] = (0.0, 2.5)
     omega2_mm: tuple[float, float] = (12.5, 15.0)
     mu1_mm: float = 1.25
-    mu2_mm: float = 13.25
+    mu2_mm: float = 13.75
     # par.inputs: white noise, variance 0.05, around 27 (cortex) and 2 (striatum) spk/s,
     # times uniform weights 12.5 and 110; the striatal input enters with a minus sign
     cortex_mean: float = 27.0
@@ -46,6 +49,9 @@ class Params:
     w_cortex: float = 12.5
     w_striatum: float = 110.0
     noise: bool = True               # par.inputs (False only for the theorem check: constant inputs)
+    # ledger gap.noise: 0.05 is the variance of each 1 ms sample ("step"), or the intensity of a
+    # continuous white noise per second, so each dt sample has variance 0.05 / (dt in s) ("second")
+    noise_units: str = "step"
     # par.alpha: Gaussian, amplitude 1, centre 1.25 mm, variance 1.25 mm^2, zero outside Omega1
     alpha_amp: float = 1.0
     alpha_center_mm: float = 1.25
@@ -55,8 +61,14 @@ class Params:
     dt: float = 1.0
     # ledger gap.grid: node k at the centre of cell k, (k + 0.5) / m; integrals weighted by 1/m
     quadrature: str = "riemann"      # "riemann" (dr' = 1/m) | "sum" (no weight; alternative reading)
-    sigma_units: str = "normalized"  # "normalized" | "mm" (ledger gap.sigma_units)
+    sigma_units: str = "population"  # "population" | "normalized" | "mm" (ledger gap.sigma_units)
     delay_rounding: str = "round"    # ledger gap.delay_steps: "round" | "floor" | "ceil"
+    # ledger gap.delay_index: the Euler step from t to t + dt reads z_j(t - d) ("exact") or
+    # z_j(t + dt - d) ("to_next", every delay one step shorter)
+    delay_index: str = "exact"
+    # ledger gap.w22_norm: how claim.w22_norm's 0.95 is computed: "matrix" = Frobenius norm of the
+    # K22-scaled kernel array (no quadrature weight); "integral" = Eq. 4 with dr = 1/m
+    w22_norm: str = "matrix"
 
     def with_(self, **kw) -> Params:
         return replace(self, **kw)

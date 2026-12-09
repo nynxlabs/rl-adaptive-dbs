@@ -87,3 +87,27 @@ def test_large_gain_converges_without_noise():
         z.append(m.step(c(m.z1))[0].copy())
     tail = np.array(z[-300:])
     assert np.ptp(tail, axis=0).max() < 1e-3
+
+
+def test_w22_norm_readings():
+    """claim.w22_norm: the printed 0.95 is the Frobenius norm of the K22-scaled 10 x 10 kernel
+    with sigma on one population's [0, 1] (ledger gap.w22_norm); the first pass's reading gave 0.02."""
+    assert w22_l2_norm(Params()) == pytest.approx(0.95, rel=0.01)
+    first = Params(sigma_units="normalized", mu2_mm=13.25, w22_norm="integral")
+    assert w22_l2_norm(first) == pytest.approx(0.0208, rel=0.01)
+
+
+def test_bands_on_block_diagonal():
+    """ledger gap.mu2 / Fig. 2 (left): with mu2 = 13.75 mm each STN node pairs with the GPe node
+    in the same place of its population."""
+    k = unit_kernels(Params())
+    n = k["w21"].shape[0]
+    assert (np.argmax(k["w21"], axis=1) == np.arange(n)).all()
+    assert (np.argmin(k["w12"], axis=1) == np.arange(n)).all()
+
+
+def test_delay_index_to_next_is_one_step_shorter():
+    a, b = delay_steps(Params()), delay_steps(Params(delay_index="to_next"))
+    for key in ("d12", "d21"):
+        assert (a[key] - b[key] == 1).all()
+    assert b["d22"].min() == 0

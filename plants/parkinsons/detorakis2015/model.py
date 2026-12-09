@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .params import L_MM, Params
+from .params import L_MM, POP_MM, Params
 
 
 def sigmoid(x, m: float, b: float):
@@ -28,9 +28,15 @@ def node_positions(m: int) -> np.ndarray:
     return (np.arange(m) + 0.5) / m
 
 
+def kernel_scale(p: Params) -> float:
+    """Length of one normalized unit in the kernel's distance units (ledger gap.sigma_units):
+    1 on the normalized interval, 15 in mm, 6 on one population's own [0, 1] (2.5 mm)."""
+    return {"normalized": 1.0, "mm": L_MM, "population": L_MM / POP_MM}[p.sigma_units]
+
+
 def _gauss(d_norm: np.ndarray, var: float, p: Params) -> np.ndarray:
     """eq.gaussian without its amplitude: exp(-x^2 / (2 sigma)), x in the units of ledger gap.sigma_units."""
-    d = d_norm * (L_MM if p.sigma_units == "mm" else 1.0)
+    d = d_norm * kernel_scale(p)
     return np.exp(-(d**2) / (2.0 * var))
 
 
@@ -38,7 +44,8 @@ def unit_kernels(p: Params) -> dict[str, np.ndarray]:
     """Kernels with K = 1 (sign included), rows = postsynaptic node, cols = presynaptic node.
 
     eq.kernels, read through ledger gap.kernel_form: w12 and w21 are topographic, centred on the
-    point of the other population shifted by mu2 - mu1 (the diagonal bands of Fig. 2):
+    point of the other population shifted by mu2 - mu1 (12.5 mm with the default mu2: the
+    block-diagonal bands of Fig. 2):
         w12(r, r') = -g12(|r' - r - (mu2 - mu1)|),  r in STN, r' in GPe
         w21(r, r') = +g21(|r - r' - (mu2 - mu1)|),  r in GPe, r' in STN
         w22(r, r') = -|r - r'| g22(|r - r'|)        r, r' in GPe (zero on the diagonal)
@@ -50,7 +57,7 @@ def unit_kernels(p: Params) -> dict[str, np.ndarray]:
     w12 = -_gauss(np.abs(xg[None, :] - xs[:, None] - shift), p.sigma12, p)
     w21 = _gauss(np.abs(xg[:, None] - xs[None, :] - shift), p.sigma21, p)
     dg = np.abs(xg[:, None] - xg[None, :])
-    w22 = -(dg * (L_MM if p.sigma_units == "mm" else 1.0)) * _gauss(dg, p.sigma22, p)
+    w22 = -(dg * kernel_scale(p)) * _gauss(dg, p.sigma22, p)
     q = 1.0 / p.m if p.quadrature == "riemann" else 1.0
     return {"w12": w12 * q, "w21": w21 * q, "w22": w22 * q}
 
@@ -62,8 +69,13 @@ def delay_steps(p: Params) -> dict[str, np.ndarray]:
     xs, xg = x[:n], x[-n:]
     rnd = {"round": np.rint, "floor": np.floor, "ceil": np.ceil}[p.delay_rounding]
 
+    if p.delay_index not in ("exact", "to_next"):
+        raise ValueError("delay_index: exact | to_next")
+    lag = 1 if p.delay_index == "to_next" else 0   # ledger gap.delay_index
+
     def steps(d, c):
-        return rnd(d / c / p.dt + 1e-9 * (p.delay_rounding == "round")).astype(int)
+        s = rnd(d / c / p.dt + 1e-9 * (p.delay_rounding == "round")).astype(int)
+        return np.maximum(s - lag, 0)
 
     return {
         "d12": steps(np.abs(xs[:, None] - xg[None, :]), p.c2),   # STN <- GPe, GPe axons
@@ -90,8 +102,12 @@ def silence(alpha: np.ndarray, fraction: float, rng: np.random.Generator) -> np.
 
 
 def w22_l2_norm(p: Params) -> float:
-    """claim.w22_norm: sqrt(int int w22^2 dr' dr) with our quadrature (normalized units, dr = 1/m)."""
+    """claim.w22_norm, read through ledger gap.w22_norm: "matrix" is the Frobenius norm of the
+    K22-scaled kernel array (no quadrature weight); "integral" is sqrt(int int w22^2 dr' dr) with
+    dr = 1/m (normalized units)."""
     w = unit_kernels(p.with_(quadrature="sum"))["w22"] * p.K22
+    if p.w22_norm == "matrix":
+        return float(np.sqrt((w**2).sum()))
     q = (1.0 / p.m) if p.quadrature == "riemann" else 1.0
     return float(np.sqrt((w**2).sum() * q * q))
 
@@ -153,7 +169,8 @@ class STNGPeField:
     def inputs(self) -> tuple[np.ndarray, np.ndarray]:
         """par.inputs, ledger gap.noise: N(mean, 0.05) per lane, node and step, times the weight."""
         p = self.p
-        sd = np.sqrt(p.input_variance) if p.noise else 0.0
+        var = p.input_variance / (p.dt / 1000.0) if p.noise_units == "second" else p.input_variance
+        sd = np.sqrt(var) if p.noise else 0.0
         shape = (self.lanes, self.n)
         i1 = p.w_cortex * (p.cortex_mean + sd * self.rng.standard_normal(shape))
         i2 = -p.w_striatum * (p.striatum_mean + sd * self.rng.standard_normal(shape))
