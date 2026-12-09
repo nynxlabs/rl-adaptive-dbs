@@ -3,7 +3,13 @@
 A delayed neural field model of the STN-GPe network, from Detorakis, Chaillet, Palfi & Senova
 (2015), "Closed-loop stimulation of a delayed neural fields model of parkinsonian STN-GPe network:
 a theoretical and computational study", *Front. Neurosci.* 9:237, doi 10.3389/fnins.2015.00237
-(CC BY 4.0). Our implementation, written from the paper; the authors' code was not used.
+(CC BY 4.0). Our implementation, written from the paper. The defaults are the paper-only
+reading. The authors' code (github gdetor/neuralfieldDBSmodel, BSD-3, commit 178b784) was read as
+a reference afterwards, never copied: the `Params` options `grid`, `delay_offset`, `kernel_shift`,
+`sigma_form`, `w22_form`, `noise_std_abs`, `alpha_mode` and `init` restate facts found there
+(the ledger's code.* entries) for the labelled `code_informed` and `code_as_run` configs. The
+code stage was opened from the first paper-only pass, so those configs keep that pass's readings
+(`sigma_units="normalized"`, `mu2_mm=13.25`, `w22_norm="integral"`), not the defaults below.
 
 ## What it is
 

@@ -34,7 +34,10 @@ from plants.parkinsons.detorakis2015 import (
     w22_l2_norm,
 )
 
-PARAM_KEYS = ("quadrature", "sigma_units", "delay_rounding", "mu2_mm", "m", "dt", "delay_index", "w22_norm", "noise_units")
+PARAM_KEYS = ("quadrature", "sigma_units", "delay_rounding", "mu2_mm", "m", "dt", "delay_index", "w22_norm", "noise_units",
+              # code.* options (authors' code, commit 178b784); defaults = paper-only reading
+              "grid", "delay_offset", "kernel_shift", "sigma_form", "w22_form", "noise_std_abs",
+              "alpha_mode", "init", "init_rate", "noise", "cortex_mean", "striatum_mean", "K22")
 
 
 def _log(msg: str) -> None:
@@ -63,6 +66,42 @@ def main_harmonic(x: np.ndarray, dt_ms: float, nfft: int = 8192) -> np.ndarray:
 
 def half_pp(x: np.ndarray) -> np.ndarray:
     return 0.5 * (x.max(0) - x.min(0))
+
+
+def amplitude(x: np.ndarray, config: dict) -> np.ndarray:
+    """ledger gap.measure (half peak-to-peak) or code.amplitude (`amp_def: pp`, peak-to-peak)."""
+    return 2.0 * half_pp(x) if config.get("amp_def", "half_pp") == "pp" else half_pp(x)
+
+
+def _blackmanharris(n: int) -> np.ndarray:
+    k = 2.0 * np.pi * np.arange(n) / (n - 1)
+    return 0.35875 - 0.48829 * np.cos(k) + 0.14128 * np.cos(2 * k) - 0.01168 * np.cos(3 * k)
+
+
+def harmonic(z: np.ndarray, config: dict, dt_ms: float) -> np.ndarray:
+    """Main harmonic (Hz) per lane of a (steps, lanes) record.
+
+    paper rule (ledger gap.harmonic): arg-max |FFT| over `freq_window_ms` after removing the mean,
+    zero-padded; 0 Hz when the half peak-to-peak there is under `zero_amp`.
+    code rule (code.harmonic): remove a linear trend from the whole record, Blackman-Harris window,
+    arg-max |rfft| bin (no padding); the bin may be 0 ('was zero')."""
+    if config.get("harmonic", "paper") == "code":
+        t = np.arange(len(z), dtype=float)[:, None]
+        tc = t - t.mean()
+        slope = (tc * (z - z.mean(0))).sum(0) / (tc**2).sum()
+        d = z - z.mean(0) - slope * tc
+        F = np.abs(np.fft.rfft(d * _blackmanharris(len(z))[:, None], axis=0))
+        return np.argmax(F, axis=0) * (1000.0 / (len(z) * dt_ms))
+    a0, a1 = _win(config, "freq_window_ms", (500.0, 1000.0))
+    x = z[a0:a1]
+    return np.where(half_pp(x) >= float(config.get("zero_amp", 5.0)), main_harmonic(x, dt_ms), 0.0)
+
+
+def _open_amp(op: dict, config: dict) -> np.ndarray:
+    """Open-loop amplitude: the k_c = 0 run over `open_window_ms` (ledger gap.measure: the same
+    window as the closed loop; code.amplitude: [100, 400) ms, before the onset)."""
+    o0, o1 = _win(config, "open_window_ms", tuple(config.get("amp_window_ms", (600.0, 1000.0))))
+    return amplitude(op["z1"][o0:o1], config)
 
 
 def simulate(p: Params, lanes: int, seed: int, tf_ms: float, ctrl: FieldProportional | None = None,
@@ -101,16 +140,14 @@ def nominal(config: dict, seed: int) -> dict:
     p = _params(config)
     tf = float(config.get("tf_ms", 1000.0))
     a0, a1 = _win(config, "freq_window_ms", (500.0, 1000.0))
-    zero_amp = float(config.get("zero_amp", 5.0))
     lanes = int(config.get("lanes", 8))
     r = simulate(p, lanes, seed, tf)
     feats = {}
     for pop in ("z1", "z2"):
         x = r[pop][a0:a1]
-        f, a = main_harmonic(x, p.dt), half_pp(x)
         name = "stn" if pop == "z1" else "gpe"
-        feats[f"f_{name}_hz"] = float(np.median(np.where(a >= zero_amp, f, 0.0)))
-        feats[f"amp_{name}"] = float(np.median(a))
+        feats[f"f_{name}_hz"] = float(np.median(harmonic(r[pop], config, p.dt)))
+        feats[f"amp_{name}"] = float(np.median(amplitude(x, config)))
         feats[f"mean_{name}"] = float(x.mean())
     # claim.A_onset: weak STN-GPe weights or fast axons stop the oscillation (factors are ours)
     for label, kw in (("onset_lowK", {"K12": 0.1 * p.K12, "K21": 0.1 * p.K21}),
@@ -118,12 +155,11 @@ def nominal(config: dict, seed: int) -> dict:
         q = p.with_(**{k: v for k, v in kw.items() if k in ("c1", "c2")})
         K = {k: v for k, v in kw.items() if k.startswith("K")}
         rr = simulate(q, lanes, seed, tf, K=K or None)
-        feats[f"amp_stn_{label}"] = float(np.median(half_pp(rr["z1"][a0:a1])))
+        feats[f"amp_stn_{label}"] = float(np.median(amplitude(rr["z1"][a0:a1], config)))
     # sensitivity, not a gate (q.nominal_freq): main harmonic with all delays scaled by s
     for s in config.get("delay_scales", []):
         rr = simulate(p.with_(c1=p.c1 / s, c2=p.c2 / s), lanes, seed, tf)
-        x = rr["z1"][a0:a1]
-        feats[f"f_stn_delay_x{s:g}"] = float(np.median(np.where(half_pp(x) >= zero_amp, main_harmonic(x, p.dt), 0.0)))
+        feats[f"f_stn_delay_x{s:g}"] = float(np.median(harmonic(rr["z1"], config, p.dt)))
     feats["w22_l2_norm"] = w22_l2_norm(p)
     xs = np.linspace(-2000, 2000, 400001)
     feats["max_slope_S1"] = float(np.max(np.gradient(sigmoid(xs, p.m1, p.b1), xs)))
@@ -142,6 +178,7 @@ def sweep(config: dict, seed: int) -> dict:
     a0, a1 = _win(config, "freq_window_ms", (500.0, 1000.0))
     zero_amp = float(config.get("zero_amp", 5.0))
     lo, hi = config.get("band_hz", (13.0, 25.0))
+    code_f = config.get("harmonic", "paper") == "code"
     gK = np.stack(np.meshgrid(fac, fac, fac, indexing="ij"), -1).reshape(-1, 3)
     res = {k: [] for k in ("f_stn", "f_gpe", "a_stn", "a_gpe")}
     t0 = time.time()
@@ -152,8 +189,13 @@ def sweep(config: dict, seed: int) -> dict:
         r = simulate(q, len(gK), seed + 7919 * i, tf, K=K)
         for pop, nm in (("z1", "stn"), ("z2", "gpe")):
             x = r[pop][a0:a1]
-            res[f"f_{nm}"].append(main_harmonic(x, q.dt))
-            res[f"a_{nm}"].append(half_pp(x))
+            if code_f:   # code.harmonic: whole record, detrended, Blackman-Harris; bin 0 = 'zero'
+                f = harmonic(r[pop], config, q.dt)
+                res[f"f_{nm}"].append(f)
+                res[f"a_{nm}"].append(np.where(f > 0, np.inf, 0.0))
+            else:
+                res[f"f_{nm}"].append(main_harmonic(x, q.dt))
+                res[f"a_{nm}"].append(half_pp(x))
         if i % 10 == 9:
             _log(f"sweep {i + 1}/{len(combos)} c-combos ({time.time() - t0:.0f} s)")
     out, feats = {}, {"n_runs": float(len(combos) * len(gK))}
@@ -188,7 +230,7 @@ def prot_b(config: dict, seed: int) -> dict:
     # same noise in both (the plant draws its noise independently of the stimulation)
     op = simulate(p, R, seed, tf)
     cl = simulate(p, R, seed, tf, ctrl=FieldProportional(kc, config.get("zref", 0.0)), t_on_ms=t_on)
-    a_op, a_cl = half_pp(op["z1"][b0:b1]), half_pp(cl["z1"][b0:b1])
+    a_op, a_cl = _open_amp(op, config), amplitude(cl["z1"][b0:b1], config)
     feats = {"amp_open": float(np.median(a_op)), "amp_closed": float(np.median(a_cl)),
              "ratio": float(np.median(a_cl / a_op)),
              "umax_closed": float(np.median(cl["umax"][b0:b1].max(0)))}
@@ -198,9 +240,9 @@ def prot_b(config: dict, seed: int) -> dict:
     c0 = round((tf_th - 500.0) / p.dt)
     for k in config.get("theorem_kc", [2.0, 6.0, 12.0]):
         r = simulate(q, 1, seed, tf_th, ctrl=FieldProportional(k, 0.0), t_on_ms=0.0)
-        feats[f"theorem_amp_kc{k:g}"] = float(half_pp(r["z1"][c0:])[0])
+        feats[f"theorem_amp_kc{k:g}"] = float(amplitude(r["z1"][c0:], config)[0])
     r = simulate(q, 1, seed, tf_th)
-    feats["theorem_amp_open"] = float(half_pp(r["z1"][c0:])[0])
+    feats["theorem_amp_open"] = float(amplitude(r["z1"][c0:], config)[0])
     t = np.arange(cl["z1"].shape[0]) * p.dt
     return {"stn_mean": _curve(t, cl["z1"][:, 0]), "gpe_mean": _curve(t, cl["z2"][:, 0]),
             "u_mean": _curve(t, cl["umean"][:, 0]), "features": _table(feats)}
@@ -216,19 +258,23 @@ def prot_c(config: dict, seed: int) -> dict:
     degs = [float(d) for d in config.get("degeneracy_pct", [0, 25, 50, 75, 100])]
     kcs = [float(k) for k in config.get("kc_list", [2, 6, 12])]
     base = alpha_profile(p)
+    zref = float(config.get("zref", 0.0))
+    # code.silencing: node counts per degeneracy level (keys stay the printed percentages)
+    counts = config.get("silence_counts")
+    frac = {d: (float(c) / base.size if counts else d / 100.0) for d, c in zip(degs, counts or degs)}
     op = simulate(p, R, seed, tf)
-    a_op = half_pp(op["z1"][b0:b1])
+    a_op = _open_amp(op, config)
     feats = {"amp_open": float(np.median(a_op))}
     out = {}
     for kc in kcs:
         ys = []
         for d in degs:
             rng = np.random.default_rng([seed, int(d)])          # one draw per realization lane
-            alpha = np.stack([silence(base, d / 100.0, rng) for _ in range(R)])
-            r = simulate(p, R, seed, tf, ctrl=FieldProportional(kc, 0.0), t_on_ms=t_on, alpha=alpha)
-            a = half_pp(r["z1"][b0:b1])
+            alpha = np.stack([silence(base, frac[d], rng) for _ in range(R)])
+            r = simulate(p, R, seed, tf, ctrl=FieldProportional(kc, zref), t_on_ms=t_on, alpha=alpha)
+            a = amplitude(r["z1"][b0:b1], config)
             feats[f"amp_d{d:g}_kc{kc:g}"] = float(np.median(a))
-            feats[f"pp_d{d:g}_kc{kc:g}"] = float(np.median(2 * a))
+            feats[f"pp_d{d:g}_kc{kc:g}"] = float(np.median(2 * half_pp(r["z1"][b0:b1])))
             ys.append(float(np.median(a)))
             if d == 50 and kc == kcs[0]:
                 t = np.arange(r["z1"].shape[0]) * p.dt
@@ -248,10 +294,11 @@ def prot_d(config: dict, seed: int) -> dict:
     R = int(config.get("realizations", 10))
     op = simulate(p, R, seed, tf)
     d = simulate(p, R, seed, tf, t_on_ms=t_on,
-                 ctrl=FieldProportional(float(config.get("kc", 6.5)), 0.0, mode="single", dr=1.0 / p.m,
+                 ctrl=FieldProportional(float(config.get("kc", 6.5)), float(config.get("zref", 0.0)), mode="single", dr=1.0 / p.m,
                                         single_norm=config.get("single_norm", "integral")))
-    b = simulate(p, R, seed, tf, t_on_ms=t_on, ctrl=FieldProportional(float(config.get("kc_b", 2.0)), 0.0))
-    a_op, a_d = half_pp(op["z1"][b0:b1]), half_pp(d["z1"][b0:b1])
+    b = simulate(p, R, seed, tf, t_on_ms=t_on,
+                 ctrl=FieldProportional(float(config.get("kc_b", 2.0)), float(config.get("zref", 0.0))))
+    a_op, a_d = _open_amp(op, config), amplitude(d["z1"][b0:b1], config)
     feats = {"amp_open": float(np.median(a_op)), "amp_closed": float(np.median(a_d)),
              "ratio": float(np.median(a_d / a_op)),
              "umax_single": float(np.median(d["umax"][b0:b1].max(0))),
@@ -271,20 +318,25 @@ def prot_e(config: dict, seed: int) -> dict:
     Ts = [float(T) for T in config.get("T_ms", [1, 3, 5, 7, 8, 9, 10, 13, 15, 20])]
     kcs = [float(k) for k in config.get("kc_list", [2, 6, 12])]
     thr = float(config.get("disrupted_ratio", 0.5))
+    zref = float(config.get("zref", 0.0))
+    # code.control_delay: the code reads X1[i - T] while stepping from X1[i - 1], i.e. T - 1 steps
+    # older than the undelayed controller (-1); the paper's T reading is offset 0
+    off = int(config.get("control_delay_offset", 0))
     op = simulate(p, R, seed, tf)
-    a_op = half_pp(op["z1"][b0:b1])
+    a_op = _open_amp(op, config)
     feats = {"amp_open": float(np.median(a_op))}
     out = {}
     ratios = {}
     for kc in kcs:
         ys = []
         for T in Ts:
-            ctrl = FieldProportional(kc, 0.0, delay_steps=round(T / p.dt))
+            ctrl = FieldProportional(kc, zref, delay_steps=max(0, round(T / p.dt) + off))
             r = simulate(p, R, seed, tf, ctrl=ctrl, t_on_ms=t_on)
-            q = float(np.median(half_pp(r["z1"][b0:b1]) / a_op))
+            a = amplitude(r["z1"][b0:b1], config)
+            q = float(np.median(a / a_op))
             ratios[(kc, T)] = q
             feats[f"ratio_T{T:g}_kc{kc:g}"] = q
-            ys.append(float(np.median(half_pp(r["z1"][b0:b1]))))
+            ys.append(float(np.median(a)))
         out[f"amp_vs_T_kc{kc:g}"] = _curve(Ts, ys)
         bad = [T for T in Ts if ratios[(kc, T)] > thr]
         feats[f"first_undisrupted_T_kc{kc:g}"] = float(min(bad)) if bad else 1e9   # 1e9: none in the list

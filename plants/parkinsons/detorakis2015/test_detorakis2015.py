@@ -51,6 +51,27 @@ def test_delays_follow_presynaptic_velocity():
     assert d["d21"].min() >= 4 and d["d12"].max() <= 11
 
 
+def test_code_options_match_the_authors_code_facts():
+    """Ledger code.*: facts read from the authors' code (commit 178b784), restated, not copied."""
+    # the code stage was opened from the first paper-only pass, so its readings are pinned here
+    p = Params().with_(sigma_units="normalized", mu2_mm=13.25, w22_norm="integral",
+                       grid="linspace", delay_rounding="floor", delay_offset=-1, kernel_shift="index")
+    n, h = p.m // 6, 1.0 / (p.m - 1)
+    a, b = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")    # STN a, GPe b
+    k = unit_kernels(p)
+    # index-aligned bands: STN a <-> GPe b at kernel distance |a - b| / 59
+    assert np.allclose(k["w12"], -np.exp(-((np.abs(a - b) * h) ** 2) / (2 * p.sigma12)) / p.m)
+    # delays: floor(true distance / c) - 1, the true distance from linspace(0, 1, 60)
+    d = delay_steps(p)
+    dist = np.abs((p.m - n + b) - a) * h
+    assert np.array_equal(d["d12"], np.floor(dist / p.c2).astype(int) - 1)
+    assert np.array_equal(d["d21"], (np.floor(dist / p.c1).astype(int) - 1).T)
+    # sigma as a standard deviation: g(sigma) = exp(-1/2)
+    q = p.with_(sigma_form="std")
+    w = unit_kernels(q)["w21"] * q.m
+    assert w[1, 0] == pytest.approx(np.exp(-0.5 * (h / q.sigma21) ** 2))
+
+
 def test_seeded_and_noise_pairing():
     a = STNGPeField(Params(), lanes=3, seed=5)
     b = STNGPeField(Params(), lanes=3, seed=5)

@@ -69,6 +69,18 @@ class Params:
     # ledger gap.w22_norm: how claim.w22_norm's 0.95 is computed: "matrix" = Frobenius norm of the
     # K22-scaled kernel array (no quadrature weight); "integral" = Eq. 4 with dr = 1/m
     w22_norm: str = "matrix"
+    # Options below default to the paper-only reading. The other values are facts from the
+    # authors' code (github gdetor/neuralfieldDBSmodel, commit 178b784), used only by the
+    # code-informed / code-as-run configs and cited in the ledger as code.* entries.
+    grid: str = "centers"            # "centers" (k + 0.5)/m | "linspace" linspace(0, 1, m) (code.grid)
+    delay_offset: int = 0            # added to every delay step (code.delay_index: -1)
+    kernel_shift: str = "centers"    # "centers" (mu2 - mu1) | "index" STN node a <-> GPe node a (code.kernels)
+    sigma_form: str = "variance"     # "variance" exp(-x^2/(2 s)) | "std" exp(-x^2/(2 s^2)) (code.sigma)
+    w22_form: str = "paper"          # "paper" -|r-r'| g22 | "code" -g22 on the code's GPe grid | "off" (code.w22)
+    noise_std_abs: float | None = None   # None: weight x sqrt(variance); else std (spk/s) after weighting (code.noise)
+    alpha_mode: str = "paper"        # "paper" | "code" (code.alpha)
+    init: str = "zero"               # "zero" | "const" | "uniform" history (code.initial)
+    init_rate: float = 0.0           # spk/s: the constant, or the uniform's upper end
 
     def with_(self, **kw) -> Params:
         return replace(self, **kw)

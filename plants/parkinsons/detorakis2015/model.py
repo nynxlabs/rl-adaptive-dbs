@@ -1,7 +1,9 @@
 """Delayed neural field model of the STN-GPe network (Detorakis et al. 2015, Eq. 1 and 3).
 
-Our implementation, written from the paper (CC BY 4.0); the authors' code was not used. Item ids
-refer to .pawtrace/papers/detorakis2015/ (spec.yaml, ledger.yaml).
+Our implementation, written from the paper (CC BY 4.0). Item ids refer to
+.pawtrace/papers/detorakis2015/ (spec.yaml, ledger.yaml). The defaults are the paper-only reading.
+Options marked `code` reproduce facts read from the authors' code (BSD-3-Clause, commit 178b784;
+none of it is copied here) so a code-informed configuration can be run beside the paper-only one.
 
 The 1-D domain [0, 1] (15 mm) holds m nodes; the first m/6 are the STN, the last m/6 the GPe, the
 rest are the "silent" gap between them (sim.space). Silent nodes carry no activity and no weights,
@@ -23,8 +25,10 @@ def sigmoid(x, m: float, b: float):
     return m * b / (b + (m - b) * e)
 
 
-def node_positions(m: int) -> np.ndarray:
-    """ledger gap.grid: node k at the centre of cell k on [0, 1]."""
+def node_positions(m: int, grid: str = "centers") -> np.ndarray:
+    """ledger gap.grid: node k at the centre of cell k on [0, 1]; code.grid: linspace(0, 1, m)."""
+    if grid == "linspace":
+        return np.linspace(0.0, 1.0, m)
     return (np.arange(m) + 0.5) / m
 
 
@@ -34,10 +38,12 @@ def kernel_scale(p: Params) -> float:
     return {"normalized": 1.0, "mm": L_MM, "population": L_MM / POP_MM}[p.sigma_units]
 
 
-def _gauss(d_norm: np.ndarray, var: float, p: Params) -> np.ndarray:
-    """eq.gaussian without its amplitude: exp(-x^2 / (2 sigma)), x in the units of ledger gap.sigma_units."""
+def _gauss(d_norm: np.ndarray, s: float, p: Params) -> np.ndarray:
+    """eq.gaussian without its amplitude: exp(-x^2 / (2 sigma)) (sigma a variance, the paper), or
+    exp(-x^2 / (2 sigma^2)) (sigma a standard deviation, code.sigma); x in the units of
+    ledger gap.sigma_units."""
     d = d_norm * kernel_scale(p)
-    return np.exp(-(d**2) / (2.0 * var))
+    return np.exp(-(d**2) / (2.0 * (s if p.sigma_form == "variance" else s * s)))
 
 
 def unit_kernels(p: Params) -> dict[str, np.ndarray]:
@@ -49,22 +55,33 @@ def unit_kernels(p: Params) -> dict[str, np.ndarray]:
         w12(r, r') = -g12(|r' - r - (mu2 - mu1)|),  r in STN, r' in GPe
         w21(r, r') = +g21(|r - r' - (mu2 - mu1)|),  r in GPe, r' in STN
         w22(r, r') = -|r - r'| g22(|r - r'|)        r, r' in GPe (zero on the diagonal)
+    kernel_shift "index" (code.kernels): STN node a faces GPe node a (shift = the block offset).
+    w22_form "code" (code.w22): -g22 of GPe distances measured on linspace(0.83, 1, m), no
+    |r - r'| factor, zero diagonal; "off": no GPe-GPe coupling.
     """
-    x = node_positions(p.m)
+    x = node_positions(p.m, p.grid)
     n = p.m // 6
     xs, xg = x[:n], x[-n:]
-    shift = (p.mu2_mm - p.mu1_mm) / L_MM
+    shift = (p.mu2_mm - p.mu1_mm) / L_MM if p.kernel_shift == "centers" else xg[0] - xs[0]
     w12 = -_gauss(np.abs(xg[None, :] - xs[:, None] - shift), p.sigma12, p)
     w21 = _gauss(np.abs(xg[:, None] - xs[None, :] - shift), p.sigma21, p)
-    dg = np.abs(xg[:, None] - xg[None, :])
-    w22 = -(dg * kernel_scale(p)) * _gauss(dg, p.sigma22, p)
+    if p.w22_form == "paper":
+        dg = np.abs(xg[:, None] - xg[None, :])
+        w22 = -(dg * kernel_scale(p)) * _gauss(dg, p.sigma22, p)
+    elif p.w22_form == "code":
+        y = np.linspace(0.83, 1.0, p.m)[-n:]
+        w22 = -_gauss(np.abs(y[:, None] - y[None, :]), p.sigma22, p)
+        np.fill_diagonal(w22, 0.0)
+    else:
+        w22 = np.zeros((n, n))
     q = 1.0 / p.m if p.quadrature == "riemann" else 1.0
     return {"w12": w12 * q, "w21": w21 * q, "w22": w22 * q}
 
 
 def delay_steps(p: Params) -> dict[str, np.ndarray]:
-    """eq.delay on the dt grid (ledger gap.delay_steps): d_j(r, r') = |r - r'| / c_j, j presynaptic."""
-    x = node_positions(p.m)
+    """eq.delay on the dt grid (ledger gap.delay_steps): d_j(r, r') = |r - r'| / c_j, j presynaptic.
+    `delay_offset` (code.delay_index) is added to every delay, floored at 0."""
+    x = node_positions(p.m, p.grid)
     n = p.m // 6
     xs, xg = x[:n], x[-n:]
     rnd = {"round": np.rint, "floor": np.floor, "ceil": np.ceil}[p.delay_rounding]
@@ -74,8 +91,8 @@ def delay_steps(p: Params) -> dict[str, np.ndarray]:
     lag = 1 if p.delay_index == "to_next" else 0   # ledger gap.delay_index
 
     def steps(d, c):
-        s = rnd(d / c / p.dt + 1e-9 * (p.delay_rounding == "round")).astype(int)
-        return np.maximum(s - lag, 0)
+        k = rnd(d / c / p.dt + 1e-9 * (p.delay_rounding == "round")).astype(int) + p.delay_offset
+        return np.maximum(k - lag, 0)
 
     return {
         "d12": steps(np.abs(xs[:, None] - xg[None, :]), p.c2),   # STN <- GPe, GPe axons
@@ -86,8 +103,13 @@ def delay_steps(p: Params) -> dict[str, np.ndarray]:
 
 def alpha_profile(p: Params) -> np.ndarray:
     """par.alpha on the STN nodes: amplitude 1, centre 1.25 mm, variance 1.25 mm^2 (same Gaussian form
-    as g_ij, ledger gap.alpha_form)."""
-    xs_mm = node_positions(p.m)[: p.m // 6] * L_MM
+    as g_ij, ledger gap.alpha_form). alpha_mode "code" (code.alpha): exp(-(x - 0.5)^2 / (2 x 0.09^2))
+    at the 10 central nodes of linspace(0, 1, m)."""
+    n = p.m // 6
+    if p.alpha_mode == "code":
+        x = np.linspace(0.0, 1.0, p.m)[(p.m - n) // 2:(p.m + n) // 2]
+        return p.alpha_amp * np.exp(-0.5 * ((x - 0.5) / 0.09) ** 2)
+    xs_mm = node_positions(p.m)[:n] * L_MM
     return p.alpha_amp * np.exp(-((xs_mm - p.alpha_center_mm) ** 2) / (2.0 * p.alpha_var_mm2))
 
 
@@ -144,8 +166,14 @@ class STNGPeField:
         if seed is not None:
             self.seed = seed
         self.rng = np.random.default_rng(self.seed)
-        self.h1 = np.zeros((self.H, self.lanes, self.n))
-        self.h2 = np.zeros((self.H, self.lanes, self.n))
+        shape = (self.H, self.lanes, self.n)
+        if self.p.init == "uniform":      # code.initial
+            self.h1 = self.rng.uniform(0.0, self.p.init_rate, shape)
+            self.h2 = self.rng.uniform(0.0, self.p.init_rate, shape)
+        else:                             # ledger gap.initial (zero) or code.initial (const)
+            v = self.p.init_rate if self.p.init == "const" else 0.0
+            self.h1 = np.full(shape, v)
+            self.h2 = np.full(shape, v)
         self.ptr = 0
         self.steps = 0
 
@@ -167,13 +195,21 @@ class STNGPeField:
         return h[idx, :, np.arange(self.n)[None, :]]
 
     def inputs(self) -> tuple[np.ndarray, np.ndarray]:
-        """par.inputs, ledger gap.noise: N(mean, 0.05) per lane, node and step, times the weight."""
+        """par.inputs, ledger gap.noise: N(mean, 0.05) per lane, node and step, times the weight
+        (or code.noise with noise_std_abs)."""
         p = self.p
-        var = p.input_variance / (p.dt / 1000.0) if p.noise_units == "second" else p.input_variance
-        sd = np.sqrt(var) if p.noise else 0.0
         shape = (self.lanes, self.n)
-        i1 = p.w_cortex * (p.cortex_mean + sd * self.rng.standard_normal(shape))
-        i2 = -p.w_striatum * (p.striatum_mean + sd * self.rng.standard_normal(shape))
+        if not p.noise:
+            return np.full(shape, p.w_cortex * p.cortex_mean), np.full(shape, -p.w_striatum * p.striatum_mean)
+        if p.noise_std_abs is None:
+            var = p.input_variance / (p.dt / 1000.0) if p.noise_units == "second" else p.input_variance
+            sd1 = sd2 = np.sqrt(var)
+            i1 = p.w_cortex * (p.cortex_mean + sd1 * self.rng.standard_normal(shape))
+            i2 = -p.w_striatum * (p.striatum_mean + sd2 * self.rng.standard_normal(shape))
+            return i1, i2
+        # code.noise: N(0, std) added after the weights, in spk/s
+        i1 = p.w_cortex * p.cortex_mean + p.noise_std_abs * self.rng.standard_normal(shape)
+        i2 = -(p.w_striatum * p.striatum_mean + p.noise_std_abs * self.rng.standard_normal(shape))
         return i1, i2
 
     def step(self, u: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
