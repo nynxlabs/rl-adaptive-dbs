@@ -1,0 +1,89 @@
+"""Unit checks of the Detorakis 2015 plant and its proportional controller (printed facts only)."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from controllers.parkinsons.baselines.field_proportional import FieldProportional
+from plants.parkinsons.detorakis2015 import (
+    Params,
+    STNGPeField,
+    alpha_profile,
+    delay_steps,
+    sigmoid,
+    silence,
+    unit_kernels,
+    w22_l2_norm,
+)
+
+
+def test_sigmoid_printed_facts():
+    p = Params()
+    # S(0) = b, range (0, m), max slope 1 (eq.sigmoid, claim.slopes)
+    assert sigmoid(0.0, p.m1, p.b1) == pytest.approx(p.b1)
+    assert sigmoid(0.0, p.m2, p.b2) == pytest.approx(p.b2)
+    x = np.linspace(-3000, 3000, 600001)
+    for m, b in ((p.m1, p.b1), (p.m2, p.b2)):
+        s = sigmoid(x, m, b)
+        assert 0 <= s.min() and s.max() <= m
+        assert np.gradient(s, x).max() == pytest.approx(1.0, rel=1e-3)
+
+
+def test_geometry_and_kernels():
+    p = Params()
+    k = unit_kernels(p)
+    n = p.m // 6
+    assert n == 10
+    assert all(v.shape == (n, n) for v in k.values())
+    assert (k["w12"] <= 0).all() and (k["w21"] >= 0).all() and (k["w22"] <= 0).all()
+    assert np.allclose(np.diag(k["w22"]), 0.0)          # w22 is zero at r = r'
+    assert np.allclose(k["w22"], k["w22"].T)
+    a = alpha_profile(p)
+    assert a.max() <= 1.0 and np.allclose(a, a[::-1])  # centred at 1.25 mm on the STN nodes
+    assert w22_l2_norm(p) < 1.0                          # Eq. 4 with l2 = 1
+
+
+def test_delays_follow_presynaptic_velocity():
+    p = Params()
+    d = delay_steps(p)
+    # STN -> GPe travels at c1, GPe -> STN at c2 < c1, so the return path is slower
+    assert d["d21"].mean() < d["d12"].mean()
+    assert d["d21"].min() >= 4 and d["d12"].max() <= 11
+
+
+def test_seeded_and_noise_pairing():
+    a = STNGPeField(Params(), lanes=3, seed=5)
+    b = STNGPeField(Params(), lanes=3, seed=5)
+    for _ in range(50):
+        za, _ = a.step()
+        zb, _ = b.step(np.zeros((3, 10)))   # zero stimulation draws the same noise
+    assert np.array_equal(za, zb)
+
+
+def test_silence_counts():
+    rng = np.random.default_rng(0)
+    base = alpha_profile(Params())
+    for frac, k in ((0.0, 0), (0.25, 3), (0.5, 5), (0.75, 8), (1.0, 10)):
+        assert int((silence(base, frac, rng) == 0).sum()) == k
+
+
+def test_controller_modes_and_delay():
+    z = np.arange(10.0)[None, :]
+    assert np.allclose(FieldProportional(2.0)(z), -2.0 * z)
+    s = FieldProportional(6.0, mode="single", dr=1 / 60)(z)
+    assert s.shape == (1, 1) and s[0, 0] == pytest.approx(-6.0 * z.sum() / 60)
+    c = FieldProportional(1.0, delay_steps=2)
+    outs = [c(np.full((1, 10), float(t)))[0, 0] for t in range(5)]
+    assert outs == [0.0, 0.0, 0.0, -1.0, -2.0]
+
+
+def test_large_gain_converges_without_noise():
+    """claim.theorem, at our scale: constant inputs, k_c = 12 -> constant pattern."""
+    p = Params(noise=False)
+    m = STNGPeField(p, lanes=1)
+    c = FieldProportional(12.0)
+    z = []
+    for _ in range(1500):
+        z.append(m.step(c(m.z1))[0].copy())
+    tail = np.array(z[-300:])
+    assert np.ptp(tail, axis=0).max() < 1e-3

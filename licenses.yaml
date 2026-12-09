@@ -43,6 +43,35 @@ components:
     credit: Kumaravelu, Brocker & Grill
     until: the rights holders grant use in writing
 
+  - id: plant.detorakis2015
+    name: Detorakis 2015 delayed neural field STN-GPe plant
+    kind: plant
+    mode: own
+    license: Apache-2.0
+    credit: "Model: Detorakis, Chaillet, Palfi & Senova (2015), Front Neurosci 9:237 (CC BY 4.0). Our implementation, written from the paper."
+    path: plants/parkinsons/detorakis2015/
+    spec: detorakis2015
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+
+  - id: controller.detorakis2015
+    name: Proportional closed-loop field stimulation (Detorakis et al. 2015, Eq. 2, 5, 6)
+    kind: controller
+    mode: own
+    license: Apache-2.0
+    credit: "Method: Detorakis, Chaillet, Palfi & Senova (2015), Front Neurosci 9:237 (CC BY 4.0). Our implementation, written from the paper; adapters/detorakis2015_panels.py runs its protocols."
+    path: controllers/parkinsons/baselines/field_proportional.py
+    spec: detorakis2015
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+
+  - id: code.detorakis2015
+    name: Detorakis et al. code (github gdetor/neuralfieldDBSmodel)
+    kind: code
+    mode: excluded
+    license: unclear
+    source: https://github.com/gdetor/neuralfieldDBSmodel
+    credit: Detorakis, Chaillet, Palfi & Senova
+    until: the authors confirm its license (the paper says GPL; the repository is labelled otherwise)
+
   - id: paper.so2012
     name: So, Kent & Grill 2012 (cited by the plant for synapse conventions)
     kind: paper
