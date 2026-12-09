@@ -8,11 +8,10 @@ What the paper gives (§IV, Eq. 1-2, Tables 1-2):
 
 with V_m(t) = the measured beta ARV, V_th = b_target, tau_m = 5 (no unit), R = 0.5 Ohm,
 I = 5 mA, b_target = 0.104 uV (on-off) or t_up = 0.104 uV, t_low = 0.05207 uV (dual), and
-I_DBS within 0-3 mA. In words: on-off, "if Beta ARV is larger than the target value, DBS
-current increments, while if Beta ARV is smaller than the target value, DBS current keep
-constant"; dual, above the upper target the current increments, below the lower target it
-decreases, in between it stays constant. "When the membrane potential of the LIF model crosses
-the threshold voltage V_th, the neuron fires and the membrane potential is reset to V_leak."
+I_DBS within 0-3 mA. In words (§IV, paraphrased): on-off, the current rises while the beta ARV
+is above the target and holds while it is below; dual, the current rises above the upper target,
+falls below the lower target and holds in between. The LIF neuron fires when its membrane
+potential crosses V_th and then resets to V_leak.
 
 What it leaves open, and our readings (pawtrace ledger biswas2024, each a constructor argument):
 
@@ -26,7 +25,7 @@ What it leaves open, and our readings (pawtrace ledger biswas2024, each a constr
 - `tau_m_s` (gap.lif_tau_unit): the printed 5, read as seconds.
 - `decrease="ramp"` (dual, default, gap.lif_decrease): below the lower target the current falls
   at the same rate magnitude, with (1) evaluated against the lower target. `decrease="reset"`:
-  the current resets to the minimum (V_leak read as 0 mA), the "reset to V_leak" sentence.
+  the current resets to the minimum (V_leak read as 0 mA), from the paper's reset to V_leak.
 - `amp_start_mA=0` (gap.lif_initial): DBS starts off.
 - `control_period_s=0.02` (gap.control_period, cited work: Fleming, Dunn & Lowery 2020).
 - Above the upper target the current never falls: (1) turns negative once the ARV exceeds the

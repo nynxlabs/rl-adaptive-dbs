@@ -23,7 +23,8 @@ window's end, where the zero-phase filter's edge transient still lowers the outp
 25 Hz sine the readout is about 0.74 x 2A/pi, not 2A/pi. That is the biomarker as specified, not
 an error to correct; compare readouts with each other, not with a sine's ARV.
 
-numpy + scipy (the optional `signal` extra). Written from the two papers' text only.
+numpy + scipy (the optional `signal` extra). Written from the two papers' text; the settings they
+leave open (ripple, window) were fixed by matching PESD's ARV (ledger gap.arv).
 licenses.yaml: `core`.
 """
 from __future__ import annotations
@@ -41,7 +42,7 @@ DISCARD_S = 0.1
 # Ours, open in the papers (ledger)
 RIPPLE_DB = 0.5
 WINDOW_S = 2.0
-SEARCH_BAND_HZ = (13.0, 30.0)   # biswas2024: "Beta oscillations (13 to 30 Hz)"
+SEARCH_BAND_HZ = (13.0, 30.0)   # biswas2024: the beta band, 13-30 Hz
 
 
 def _signal():

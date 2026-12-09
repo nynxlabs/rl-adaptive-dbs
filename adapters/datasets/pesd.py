@@ -13,8 +13,8 @@ line). A few folders hold a second pair with the seed in the file name
 (`STN_LFP_<n>.mat`, `controller_beta_values_<n>.csv`), and 8 parkinsonian folders hold only that
 pair; `load_sample` reads the unsuffixed pair when there is one, else the suffixed one.
 
-The LFP stream holds one extra sample per 20 ms chunk (41 per call), the way the circuit's
-script records it; the k-th of n ARV values is read from the stream up to sample
+The LFP stream holds one extra sample per 20 ms chunk (41 per call; found by aligning the
+dataset's own ARV with its LFP); the k-th of n ARV values is read from the stream up to sample
 `len(lfp) - 41 (n - 1 - k)` (the last call at the end of the stream). `check` measures how well
 our readout (`adapters.beta_arv`) reproduces the dataset's ARV from its LFP.
 

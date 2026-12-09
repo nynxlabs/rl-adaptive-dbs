@@ -557,7 +557,7 @@ circuit for 30 s and compares them with DBS off and open-loop DBS at 2.5 mA.
   (`adapters/beta_arv.py`) computes the same biomarker from an LFP stream and reproduces the
   PESD dataset, which the paper's lab generated from this model, to about 1e-4.
 - **One run per process:** each 30 s run takes hours on this model, so run the controllers side by
-  side, one process each, from one `heavy` job, then let `pawtrace run` score the saved runs:
+  side, one process each, from one background job, then let `pawtrace run` score the saved runs:
 
 ```bash
 uv run python -m extras.fleming2020.biswas2024_panel \
