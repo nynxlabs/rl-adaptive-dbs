@@ -334,7 +334,9 @@ collection or interpreter exit (`weakref.finalize`).
 the core's scenario runner (`adapters.scenarios.fleming2020_selftuning.run_table2`), which owns the
 scenarios, the controllers, the impedance model and the metrics.
 
-One run per process: a 130 s run takes about 10-11 h, so the twelve runs of Table 2 go side by side.
+One run per process: a 130 s run takes 8.5-17 h alone (§ Smoke results, speed and memory), so the twelve
+runs of Table 2 go side by side. Side by side they share the machine's memory bandwidth, which bounds
+the total: in our 12-way run each step took about 36-50 s of wall time, about 3 days per run.
 `selftuning_panel.py` runs (or reuses) one scenario x controller of a panel config; `pawtrace run` then
 finds every run saved under `runs/fleming2020selftuning/` and only scores them:
 
@@ -343,8 +345,7 @@ uv run python -m extras.fleming2020.selftuning_panel \
     --panel .pawtrace/papers/fleming2020selftuning/panels/table2.yaml --config paper_only --seed 0 --only s2:p40
 ```
 
-Start all of them from one job (one `heavy` job running the twelve as background processes): separate
-`heavy` jobs queue one after another. Each process gets its own model folder (`…-p<pid>-<n>`), and a
+Start all twelve as background processes of one job. Each process gets its own model folder (`…-p<pid>-<n>`), and a
 per-seed lock lets only one of them check or rebuild the steady state at a time. A saved run is reused
 only when its settings and the plant's `identity` (patches, `stepper.py`, memory mode) match.
 
@@ -352,7 +353,7 @@ only when its settings and the plant's `identity` (patches, `stepper.py`, memory
 per-call records and signals:
 
 ```bash
-heavy --no-queue timeout 2700 uv run python extras/fleming2020/plant_smoke.py --out runs/fleming2020/plant-smoke/s0 \
+timeout 2700 uv run python extras/fleming2020/plant_smoke.py --out runs/fleming2020/plant-smoke/s0 \
     --plan '[[0, 2.5, "high"], [0.36, 0, "high"], [0.62, 0, "low"]]' --duration 0.9
 ```
 
@@ -440,8 +441,7 @@ for µV):
   DBS-off stretch (our count; per 20 ms period it swings from 0 to 57, since the cortex fires in
   beta-rhythm volleys). See § Drive levels.
 
-**Speed.** With the machine shared (load 5 to 12, another model run and several downloads in the
-same heavy slice), the model ran at 0.47 s of wall time per simulated ms both before DBS onset and
+**Speed.** On a shared machine (another model run and other jobs alongside), the model ran at 0.47 s of wall time per simulated ms both before DBS onset and
 while stepping (2.02 s took 950 s; 0.9 s of steps took 420 s), about twice the 0.22-0.24 s/ms of
 earlier runs on a quieter machine. The protocol adds nothing measurable. A 130 s scenario run is
 then 2.02 + 130 s of simulation: about 8.5 h at 0.23 s/ms, about 17 h at 0.47 s/ms, plus a 23 min
