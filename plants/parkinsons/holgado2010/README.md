@@ -26,7 +26,8 @@ Choices the paper leaves open, each a ledger entry in our pawtrace project:
 
 - **Striatal sign `u2_sign`.** Join's Eq. 8b prints `+ b2 u2`; read that way the model doesn't
   oscillate at the cortical input where the paper says it does. Fleming et al. (2020) print the
-  same model with `- b2 u2`, and with it the paper's statements hold, so `-1` is what our runs use.
+  same model with `- b2 u2`, and with it the paper's statements hold, so `-1` is what our runs use
+  (Devin's ruling, dec 10 2026; we've asked the authors to confirm).
   The default here stays `+1`, the printed sign, so nothing changes it silently.
 - **Integration.** Fixed-step RK4 at 0.1 ms (the paper's step) with the delayed states read from
   a history buffer (`delay_interp`: interpolated inside the step, or held).
