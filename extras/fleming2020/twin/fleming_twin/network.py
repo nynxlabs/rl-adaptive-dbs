@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 nynxlabs LLC
+"""The whole network, batched over copies: one ``lax.scan`` step per dt.
+
+Populations (100 cells each): cortical pyramidal (cable), interneurons, STN, GPe, GPi, thalamus,
+plus the striatal spike trains (Striatal_Spike_Times.npy). Connections, weights and delays come
+from the authors' ``*_Connections.txt`` files (read from .upstream at run time); cell positions and
+electrode distances from their position files, as Electrode_Distances.py computes them.
+
+Per step n (NEURON's fixed-step order, as the parity checks pin it):
+1. threshold crossings of v_n start spikes at t_n (10 mV; -10 mV on the cortical middle node);
+2. spikes that left their source D steps ago arrive (delays are whole steps), then synapses
+   whose transmitter pulse ends now switch off;
+3. currents at v_n, electrode inputs read at t_n + dt/2, backward Euler to v_{n+1};
+4. gates at v_{n+1}; synaptic R at t_{n+1}.
+"""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass, field
+
+import numpy as np
+import jax
+import jax.numpy as jnp
+
+from . import cable, cells, synapse
+
+N = 100
+DT = 0.01
+H = 401  # spike history slots: longest delay (4 ms) + 1
+UPSTREAM = os.environ.get("FLEMING_UPSTREAM", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".upstream"))
+
+# (file, source, target population, receptor); the files carry each connection's weight and delay
+PROJECTIONS = {
+    "ctx_int": ("CorticalAxonInterneuron_Connections.txt", "ctx_mid", "int", "A"),
+    "int_ctx": ("InterneuronCortical_Connections.txt", "int", "ctx", "G"),
+    "ctx_stn": ("CorticalSTN_Connections.txt", "ctx_coll", "stn", "A"),
+    "stn_gpe": ("STNGPe_Connections.txt", "stn", "gpe", "A"),
+    "gpe_gpe": ("GPeGPe_Connections.txt", "gpe", "gpe", "G"),
+    "gpe_stn": ("GPeSTN_Connections.txt", "gpe", "stn", "G"),
+    "str_gpe": ("StriatalGPe_Connections.txt", "str", "gpe", "G"),
+    "stn_gpi": ("STNGPi_Connections.txt", "stn", "gpi", "A"),
+    "gpe_gpi": ("GPeGPi_Connections.txt", "gpe", "gpi", "G"),
+    "gpi_thal": ("GPiThalamic_Connections.txt", "gpi", "thal", "G"),
+    "thal_ctx": ("ThalamicCorticalSoma_Connections.txt", "thal", "ctx", "A"),
+    # cortex -> thalamus has weight 0 (the scripts' syn_CorticalThalamic): its synapse stays at R = 0
+}
+THRESHOLD = {"ctx_soma": 10.0, "ctx_mid": -10.0, "ctx_coll": 10.0, "int": 10.0, "stn": 10.0, "gpe": 10.0, "gpi": 10.0,
+             "thal": 10.0}
+SOURCES = ("ctx_mid", "ctx_coll", "int", "stn", "gpe", "gpi", "thal")  # those with outgoing connections
+BIAS_NA = {"ctx": 0.245, "int": 0.070, "stn": -0.125, "gpe": -0.009, "gpi": 0.006, "thal": 0.0}
+NOISE_SD_NA = 0.005      # NoisyCurrentSource on cortex and interneurons, a new value every 1 ms
+SYNNOISE = dict(t_on=50.0, t_off=250.0, std=0.2, f0=0.0, f1=0.3, torn=500.0, r=60.0)  # SynNoise.mod defaults, f1 by the classes
+SIGMA = 0.27             # S/m, the scripts' tissue conductivity
+STIM_ELECTRODE = np.array([0.0, 0.0, 250.0])
+REC_ELECTRODES = (np.array([0.0, -1500.0, 250.0]), np.array([0.0, 1500.0, 250.0]))
+LFP_EVERY = 50           # the scripts record every 0.5 ms
+
+
+@dataclass
+class Topology:
+    proj: dict = field(default_factory=dict)     # name -> dict(C, W, D, src, tgt, rec)
+    lfp_w: np.ndarray = None                     # (100,) STN synaptic current -> bipolar LFP (mV/nA)
+    rx: np.ndarray = None                        # (100, 11) collateral transfer resistances (MOhm)
+    gpe_rank: np.ndarray = None                  # GPe neuron -> position in GPe_Stimulation_Order
+    str_steps: np.ndarray = None                 # (100, K) striatal spike steps, padded with -1
+
+
+def load(upstream=UPSTREAM) -> Topology:
+    t = Topology()
+    for name, (fname, src, tgt, rec) in PROJECTIONS.items():
+        a = np.loadtxt(os.path.join(upstream, fname))
+        pre, post, w, d = a[:, 0].astype(int), a[:, 1].astype(int), a[:, 2], a[:, 3]
+        delays = np.unique(d)
+        assert len(delays) == 1, (name, delays)
+        # fan-in lists: each target's presynaptic cells in ascending index (NEURON's delivery order for
+        # spikes that arrive in the same step: its threshold checks run over sources in creation order)
+        K = int(np.bincount(post, minlength=N).max())
+        pre_k = np.zeros((N, K), dtype=np.int32); w_k = np.zeros((N, K)); ok = np.zeros((N, K), bool)
+        for j in range(N):
+            sel = np.flatnonzero(post == j)
+            sel = sel[np.argsort(pre[sel], kind="stable")]
+            pre_k[j, :len(sel)], w_k[j, :len(sel)], ok[j, :len(sel)] = pre[sel], w[sel], True
+        t.proj[name] = dict(pre=pre_k, w=w_k, ok=ok, D=int(round(delays[0] / DT)), src=src, tgt=tgt, rec=rec)
+    # STN positions (z = 500 um) and the two recording electrodes: the scripts' bipolar LFP
+    xy = np.loadtxt(os.path.join(upstream, "STN_xy_pos.txt"), delimiter=",")
+    pos = np.stack([xy[0], xy[1], np.full(N, 500.0)], axis=1)
+    d1 = np.linalg.norm(pos - REC_ELECTRODES[0], axis=1)
+    d2 = np.linalg.norm(pos - REC_ELECTRODES[1], axis=1)
+    k = 1 / (4 * math.pi * SIGMA)
+    t.lfp_w = k * (1 / (d1 * 1e-6) - 1 / (d2 * 1e-6)) * 1e-6
+    # cortical collateral segments (Electrode_Distances.collateral_distances_to_electrode, L = 500, nseg = 11)
+    cxy = np.loadtxt(os.path.join(upstream, "cortical_xy_pos.txt"), delimiter=",")
+    nseg, L = 11, 500.0
+    centres = np.arange(0, nseg + 3 - 1) * (1 / nseg) - 1 / (2 * nseg)
+    centres[0], centres[-1] = 0, 1
+    z = L * centres[1:-1] - L / 2
+    dist = np.sqrt((STIM_ELECTRODE[0] - cxy[0][:, None]) ** 2 + (STIM_ELECTRODE[1] - cxy[1][:, None]) ** 2
+                   + (STIM_ELECTRODE[2] - z[None, :]) ** 2)
+    rho = 1 / (SIGMA * 1e-2)
+    t.rx = (rho / (4 * math.pi)) * (1 / dist) * 0.01
+    order = np.loadtxt(os.path.join(upstream, "GPe_Stimulation_Order.txt"), delimiter=",").astype(int)
+    t.gpe_rank = np.full(N, N, dtype=np.int32)
+    t.gpe_rank[order] = np.arange(len(order))
+    trains = [np.round(np.asarray(x, float) / DT).astype(np.int64) for x in striatal_trains(upstream)]
+    K = max(len(x) for x in trains) + 1
+    t.str_steps = np.full((N, K), -1, dtype=np.int64)
+    for i, x in enumerate(trains):
+        t.str_steps[i, :len(x)] = np.sort(x)
+    return t
+
+
+def striatal_trains(upstream=UPSTREAM):
+    """Striatal_Spike_Times.npy holds pickled pyNN Sequence objects: read their values without PyNN."""
+    import pickle
+
+    class Sequence:  # stands in for pyNN.parameters.Sequence: only its .value is kept
+        def __setstate__(self, state):
+            self.__dict__.update(state)
+
+    class Unpickler(pickle.Unpickler):
+        def find_class(self, module, name):
+            if (module, name) == ("pyNN.parameters", "Sequence"):
+                return Sequence
+            if module.startswith("numpy") or (module, name) in (("_codecs", "encode"), ("copyreg", "_reconstructor"),
+                                                                ("builtins", "object")):
+                return super().find_class(module, name)
+            raise pickle.UnpicklingError("unexpected %s.%s in Striatal_Spike_Times.npy" % (module, name))
+
+    with open(os.path.join(upstream, "Striatal_Spike_Times.npy"), "rb") as fh:
+        np.lib.format.read_magic(fh)
+        np.lib.format.read_array_header_1_0(fh)
+        arr = Unpickler(fh).load()
+    return [np.asarray(arr[i][0].value, float) for i in range(N)]
+
+
+# -- state ---------------------------------------------------------------------------------------
+def init_state(B, dtype=jnp.float64):
+    """PyNN's initialisation as the authors' scripts get it: every mechanism's INITIAL at
+    v = -65 mV (hoc's v_init; PyNN calls finitialize() without an argument), then PyNN's
+    initialiser sets each cell's soma to -68 mV (the cortical axon stays at -65 mV)."""
+    v65 = jnp.full((B, N), -65.0, dtype)
+    v68 = jnp.full((B, N), -68.0, dtype)
+    ctx = cable.init(-65.0, -65.0, B * N, dtype)
+    ctx["v"] = ctx["v"].at[cable.GEOM.soma].set(-68.0)
+    st = dict(ctx=ctx)
+    for pop, f in (("int", cells.interneuron_init), ("stn", cells.stn_init), ("gpe", cells.gp_init), ("gpi", cells.gp_init),
+                   ("thal", cells.thalamic_init)):
+        s = f(v65)
+        s["v"] = v68
+        st[pop] = s
+    st["syn"] = {(p, r): synapse.init((B, N), dtype) for p in ("ctx", "int", "stn", "gpe", "gpi", "thal") for r in ("A", "G")
+                 if not (p == "thal" and r == "A")}
+    st["flag"] = {k: jnp.zeros((B, N), bool) for k in THRESHOLD}
+    st["hist"] = {k: jnp.zeros((H, B, N), bool) for k in SOURCES}
+    st["str_ptr"] = jnp.zeros((N,), jnp.int32)
+    st["n"] = jnp.zeros((), jnp.int32)
+    return st
+
+
+def _somas(st, B):
+    v = st["ctx"]["v"]
+    g = cable.GEOM
+    return {"ctx_soma": v[g.soma].reshape(B, N), "ctx_mid": v[g.middle_node].reshape(B, N),
+            "ctx_coll": v[g.collateral_mid].reshape(B, N), "int": st["int"]["v"], "stn": st["stn"]["v"],
+            "gpe": st["gpe"]["v"], "gpi": st["gpi"]["v"], "thal": st["thal"]["v"]}
+
+
+def synnoise_amp(t):
+    p = SYNNOISE
+    return p["f0"] + 0.5 * (p["f1"] - p["f0"]) * (jnp.tanh((t - p["torn"]) / (p["r"] / 3) - 3) + 1)
+
+
+def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=False, probe=0):
+    """step(state, x) -> (state, y). ``x`` per step: ``ctx_noise``/``int_noise`` (B, N) nA,
+    ``syn_noise`` (3, B, N) nA (cortex, interneurons, thalamus; zero outside 50-250 ms),
+    ``is_mid`` (B,) mA at t_n + dt/2 on the collaterals (cathodic < 0), ``gpe_dbs`` (B, N) nA,
+    ``ctx_bias`` (B,) nA."""
+    solve = solve or cable.thomas
+    f = lambda a: jnp.asarray(a, dtype)
+    proj = topo.proj
+    by_target = {}
+    for name, p in proj.items():
+        by_target.setdefault((p["tgt"], p["rec"]), []).append(name)
+    # spikes arriving together: the longest-delay projection's were queued first, so go first
+    by_target = {k: sorted(v, key=lambda nm: -proj[nm]["D"]) for k, v in by_target.items()}
+    fan = {k: dict(w=f(np.concatenate([proj[nm]["w"] for nm in v], axis=1)),
+                   ok=jnp.asarray(np.concatenate([proj[nm]["ok"] for nm in v], axis=1))) for k, v in by_target.items()}
+    lfp_w = f(topo.lfp_w)
+    rx = f(topo.rx.T)  # (11, N)
+    str_steps = jnp.asarray(topo.str_steps)
+    str_D = topo.proj["str_gpe"]["D"]
+    cd = int(round(synapse.CDUR_MS / DT))
+    kins = {"A": synapse.AMPA, "G": synapse.GABAA}
+    stepf = {"int": cells.interneuron_step, "stn": cells.stn_step, "gpe": cells.gp_step, "gpi": cells.gp_step,
+             "thal": cells.thalamic_step}
+
+    def step(st, x):
+        n = st["n"]
+        t_n = n.astype(dtype) * DT
+        # 1. spikes at t_n
+        vals = _somas(st, B)
+        spk, flag = {}, {}
+        for k, thr in THRESHOLD.items():
+            above = vals[k] > thr
+            spk[k] = above & ~st["flag"][k]
+            flag[k] = above
+        slot = jnp.mod(n, H)
+        hist = {k: st["hist"][k].at[slot].set(spk[k]) for k in SOURCES}
+        # striatal trains: the next spike of each train, D steps back
+        nxt = jnp.take_along_axis(str_steps, st["str_ptr"][:, None].astype(str_steps.dtype), axis=1)[:, 0]
+        str_fire = nxt == (n - str_D)
+        str_ptr = st["str_ptr"] + str_fire.astype(jnp.int32)
+        # 2. arrivals, then the synapses' events
+        syn = {}
+        for key, s in st["syn"].items():
+            if key not in by_target:
+                syn[key] = synapse.deliver(s, n, t_n, jnp.zeros((B, N), dtype), jnp.zeros((B, N), dtype), cd)
+                continue
+            arr = []
+            for name in by_target[key]:
+                p = proj[name]
+                if p["src"] == "str":
+                    src = jnp.broadcast_to(str_fire, (B, N))
+                else:
+                    src = hist[p["src"]][jnp.mod(n - p["D"], H)]
+                arr.append(src[:, p["pre"]])  # (B, N_tgt, K)
+            arr = jnp.concatenate(arr, axis=2) & fan[key]["ok"][None]
+            cnt = jnp.sum(arr, axis=2).astype(dtype)
+            first = jnp.argmax(arr, axis=2)  # an idle synapse turns on with the first spike's weight
+            w = jnp.take_along_axis(jnp.broadcast_to(fan[key]["w"][None], arr.shape), first[..., None], axis=2)[..., 0]
+            syn[key] = synapse.deliver(s, n, t_n, cnt, w, cd)
+        R = {k: s["R"] for k, s in syn.items()}
+        zero = jnp.zeros((B, N), dtype)
+        gA = lambda p: R.get((p, "A"), zero)
+        gG = lambda p: R.get((p, "G"), zero)
+        # 3. currents and the implicit step
+        new = {}
+        sn = x["syn_noise"]
+        i_ctx = x["ctx_bias"][:, None] + x["ctx_noise"] + sn[0]
+        ve = x["is_mid"][None, :, None] * rx[:, None, :] * 1e6  # (11, B, N) mV
+        new["ctx"] = cable.step(st["ctx"], i_ctx.reshape(-1), gA("ctx").reshape(-1), gG("ctx").reshape(-1),
+                                ve.reshape(ve.shape[0], -1), DT, solve=solve)
+        inj = {"int": BIAS_NA["int"] + x["int_noise"] + sn[1], "stn": jnp.full((B, N), BIAS_NA["stn"], dtype),
+               "gpe": BIAS_NA["gpe"] + x["gpe_dbs"], "gpi": jnp.full((B, N), BIAS_NA["gpi"], dtype),
+               "thal": BIAS_NA["thal"] + sn[2]}
+        for pop in ("int", "stn", "gpe", "gpi", "thal"):
+            new[pop] = stepf[pop](st[pop], inj[pop], gA(pop), gG(pop), DT)
+        # the LFP: STN synaptic currents as NEURON assigns them in this step (R(t_n), v_n)
+        v_stn = st["stn"]["v"]
+        i_syn = gA("stn") * (v_stn - cells.E_AMPA) + gG("stn") * (v_stn - cells.E_GABAA)
+        lfp = i_syn @ lfp_w
+        # 4. synapses at t_{n+1}
+        t1 = (n + 1).astype(dtype) * DT
+        syn = {k: synapse.release(s, t1, kins[k[1]]) for k, s in syn.items()}
+        out = dict(new, syn=syn, flag=flag, hist=hist, str_ptr=str_ptr, n=n + 1)
+        y = {"lfp": lfp, "spk": {k: spk[k] for k in ("ctx_soma", "int", "stn", "gpe", "gpi", "thal")}}
+        if record_spikes:
+            y["spk"].update(ctx_mid=spk["ctx_mid"], ctx_coll=spk["ctx_coll"])
+        if probe:  # voltages of the first `probe` cells of each population, at t_{n+1}
+            nv = _somas(out, B)
+            y["v"] = {k: nv[k][:, :probe] for k in ("ctx_soma", "ctx_coll", "int", "stn", "gpe", "gpi", "thal")}
+        return out, y
+
+    return step
