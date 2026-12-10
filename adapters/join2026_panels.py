@@ -61,13 +61,13 @@ def simulate(config: dict, seed: int, p_high: float, gamma: bool, noise: bool,
                   window_s=float(config.get("p2p_window_s", 1.0 / 13.0)))
     ip = IPConfig(
         alpha=float(config.get("alpha", 50.0)), K=float(config.get("K", 5.0)),
-        y_ref=np.array([0.0] + list(y_refs)), tau_s=float(config.get("f_tau_s", 0.8)),
+        y_ref=np.array(list(y_refs)), tau_s=float(config.get("f_tau_s", 0.8)),
         estimator=config.get("estimator", "lowpass"), time_unit=config.get("time_unit", "s"),
         t_on_s=float(config.get("t_on_s", 0.2)),
         u_min=config.get("u_min"), u_max=config.get("u_max"),
     )
-    ctl = ModelFreeIP(ip, dt_s=p.dt / 1000.0, lanes=lanes)
-    closed = np.array([0.0] + [1.0] * len(y_refs))
+    # one controller per closed-loop lane; lane 0 (open loop) has none, so no state builds up there
+    ctl = ModelFreeIP(ip, dt_s=p.dt / 1000.0, lanes=lanes - 1)
     rng = np.random.default_rng(seed)
     x1 = np.empty((steps, lanes))
     x2 = np.empty((steps, lanes))
@@ -87,8 +87,9 @@ def simulate(config: dict, seed: int, p_high: float, gamma: bool, noise: bool,
             pin = pin + n1
             u2 = u2 + n2
         f, y = bio.push(plant.x1)
-        uk = ctl.step(y, t / 1000.0) * closed
-        x1[k], x2[k], ycc[k], yf[k], u[k], F[k] = plant.x1, plant.x2, y, f, uk, ctl.F_est
+        uk = np.concatenate(([0.0], ctl.step(y[1:], t / 1000.0)))
+        x1[k], x2[k], ycc[k], yf[k], u[k] = plant.x1, plant.x2, y, f, uk
+        F[k, 0], F[k, 1:] = 0.0, ctl.F_est
         plant.step(uk, pin[:, None], u2[:, None])
     return {"t_ms": np.arange(steps) * p.dt, "x1": x1, "x2": x2, "ycc": ycc, "yf": yf, "u": u, "F": F,
             "dt": p.dt, "comp": bio.comp}
@@ -138,7 +139,7 @@ def _table(feats: dict) -> dict:
 def _features(r: dict, config: dict, y_ref: float, lane: int = 1, prefix: str = "") -> dict:
     tf = float(config.get("tf_s", 5.0))
     late = _win(r, tf - 1.0, tf)
-    prev = _win(r, tf - 2.0, tf - 1.0)
+    prev = _win(r, max(0.0, tf - 2.0), tf - 1.0)   # the second before the last (shorter on runs < 2 s)
     dt = r["dt"]
     o = {}
     ycc_open = r["ycc"][late, 0].mean()
