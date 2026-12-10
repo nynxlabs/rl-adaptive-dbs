@@ -129,6 +129,8 @@ def _clean_env() -> dict:
 class _Link:
     """The parent end: a running model process and its two pipes."""
 
+    poll_s = 5.0  # how often recv() rechecks the model's CPU time and the wall clock
+
     def __init__(self, cmd: list, log: Path):
         c_in, p_out = os.pipe()    # we write commands -> model reads
         p_in, c_out = os.pipe()    # model writes observations -> we read
@@ -173,14 +175,41 @@ class _Link:
         except BrokenPipeError as e:
             raise self._died("while sending a command") from e
 
-    def recv(self, timeout_s: float) -> dict:
-        deadline = time.monotonic() + timeout_s
+    def _cpu_s(self) -> float | None:
+        """The model process's CPU seconds (utime + stime) from /proc, or None if unreadable."""
+        try:
+            with open(f"/proc/{self.proc.pid}/stat") as fh:
+                stat = fh.read()
+            fields = stat[stat.rindex(")") + 2:].split()  # after the "(comm)" field: fields[0] is field 3
+            return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")  # fields 14 and 15
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def recv(self, timeout_s: float, hang_s: float | None = None) -> dict:
+        """The next message. ``timeout_s`` is the exchange's budget in the model's CPU seconds (wall
+        seconds if the CPU clock is unreadable), so a frozen or stalled machine doesn't use it up;
+        ``hang_s`` is the wall-clock backstop for a model that never answers (default: ``timeout_s``).
+        """
+        hang_s = timeout_s if hang_s is None else hang_s
+        cpu0 = self._cpu_s()
+        t0 = time.monotonic()
         while b"\n" not in self._buf:
-            left = deadline - time.monotonic()
-            if left <= 0:
+            wall = time.monotonic() - t0
+            cpu = self._cpu_s()
+            if wall >= hang_s:
+                used = "?" if cpu0 is None or cpu is None else f"{cpu - cpu0:.0f}"
                 self.kill()
-                raise TimeoutError(f"no message from the model in {timeout_s:.0f} s (killed it); log {self.log}")
-            ready, _, _ = select.select([self.r], [], [], left)
+                raise TimeoutError(f"no message from the model in {hang_s:.0f} s of wall time (it used {used} CPU-s); "
+                                   f"hung, killed it; log {self.log}")
+            if cpu0 is None or cpu is None:
+                if wall >= timeout_s:
+                    self.kill()
+                    raise TimeoutError(f"no message from the model in {timeout_s:.0f} s (killed it); log {self.log}")
+            elif cpu - cpu0 >= timeout_s:
+                self.kill()
+                raise TimeoutError(f"the model used {cpu - cpu0:.0f} CPU-s on one exchange without answering "
+                                   f"(budget {timeout_s:.0f}); killed it; log {self.log}")
+            ready, _, _ = select.select([self.r], [], [], min(self.poll_s, max(0.0, hang_s - wall)))
             if ready:
                 chunk = os.read(self.r, 1 << 20)
                 if not chunk:
@@ -217,14 +246,16 @@ class FlemingPlant:
       though it matched one sample for sample over 360 ms of DBS).
     - ``out``: the model's work folder (its log is ``out/model.log``).
     - Timeouts: ``startup_timeout_s`` to build the network, then ``timeout_s_per_sim_ms`` seconds
-      of wall time per simulated ms (plus ``timeout_slack_s``) for every exchange.
+      per simulated ms (plus ``timeout_slack_s``) for every exchange. Those budgets count the
+      model's CPU time, so a frozen or stalled machine doesn't use them up; ``hang_timeout_s`` of
+      wall time with no message kills a hung model.
     """
 
     def __init__(self, seed: int = 0, drive_schedule=((0.0, "high"),), *, max_duration_s: float = 130.0,
                  steady_state: str | Path | None = None, ss_root: str | Path | None = None,
                  out: str | Path | None = None, bounded: bool = True, startup_timeout_s: float = 900.0,
                  timeout_s_per_sim_ms: float = 3.0, timeout_slack_s: float = 120.0,
-                 ss_timeout_s: float = 4 * 3600.0):
+                 hang_timeout_s: float = 7200.0, ss_timeout_s: float = 4 * 3600.0):
         self.seed = int(seed)
         self.drive_schedule = check_drive_schedule(drive_schedule)
         self.max_duration_s = float(max_duration_s)
@@ -239,6 +270,7 @@ class FlemingPlant:
         self.startup_timeout_s = float(startup_timeout_s)
         self.timeout_s_per_sim_ms = float(timeout_s_per_sim_ms)
         self.timeout_slack_s = float(timeout_slack_s)
+        self.hang_timeout_s = float(hang_timeout_s)
         self.ss_timeout_s = float(ss_timeout_s)
         self._caps = PlantCapabilities(
             stim=StimLimits(amplitude=AMPLITUDE_RANGE_MA, amplitude_units="mA"),
@@ -280,7 +312,7 @@ class FlemingPlant:
         self._drive = self.drive_schedule[0][1]
         self._link = _Link(self.driver_command(Path(out), Path(steady)), Path(out) / "model.log")
         try:
-            hello = self._link.recv(self.startup_timeout_s)
+            hello = self._link.recv(self.startup_timeout_s, max(self.hang_timeout_s, self.startup_timeout_s))
             if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL:
                 raise ProtocolError(f"expected hello (protocol {PROTOCOL}), got {hello!r}")
             self.hello = hello
@@ -412,7 +444,8 @@ class FlemingPlant:
         return ss_dir / "steady_state.bin"
 
     def _recv_obs(self, k: int, sim_ms: float) -> dict:
-        obs = self._link.recv(self.timeout_slack_s + self.timeout_s_per_sim_ms * sim_ms)
+        budget = self.timeout_slack_s + self.timeout_s_per_sim_ms * sim_ms
+        obs = self._link.recv(budget, max(self.hang_timeout_s, budget))
         if obs.get("type") != "obs" or obs.get("k") != k:
             self._link.kill()
             raise ProtocolError(f"expected the observation of call {k}, got {str(obs)[:200]}")

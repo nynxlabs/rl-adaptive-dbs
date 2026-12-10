@@ -3,7 +3,7 @@
 """A stand-in for the model process in plant tests: speaks stepper.py's protocol with made-up
 numbers (beta falls with amplitude, cortical rate follows the drive), no NEURON.
 
-    python fake_driver.py [--misbehave none|crash|hang|wrong-amp|bad-k|error] [--at K] --fds IN,OUT
+    python fake_driver.py [--misbehave none|crash|hang|spin|stall|wrong-amp|bad-k|error] [--at K] --fds IN,OUT
 """
 import argparse
 import json
@@ -36,6 +36,11 @@ while True:
         sys.exit(7)
     if a.misbehave == "hang" and k == a.at:
         time.sleep(3600)
+    if a.misbehave == "spin" and k == a.at:
+        while True:
+            pass
+    if a.misbehave == "stall" and k == a.at:
+        time.sleep(3)  # silent for 3 s, then carries on and sends this obs late
     if a.misbehave == "error" and k == a.at:
         send({"type": "error", "message": "fake failure"})
         sys.exit(2)

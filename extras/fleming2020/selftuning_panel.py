@@ -24,6 +24,7 @@ PLANT_DEFAULTS = {
     "max_duration_s": 130.0,     # the paper's scenario length; sets the script's runtime
     "work_root": None,           # None: runs/fleming2020/selftuning/model/s<seed>-<drive>-p<pid>-<n>
     "timeout_s_per_sim_ms": 3.0,
+    "hang_timeout_s": 7200.0,    # wall-clock backstop per exchange; the per-step budget counts CPU time
 }
 
 
@@ -42,7 +43,8 @@ def plant_factory_for(seed: int, settings: dict | None = None):
         return FlemingPlant(seed, tuple(drive_schedule), max_duration_s=float(cfg["max_duration_s"]),
                             ss_root=cfg["steady_state_root"], bounded=bool(cfg["bounded"]),
                             out=root / f"s{int(seed)}-{tag}-p{os.getpid()}-{made['n']}",
-                            timeout_s_per_sim_ms=float(cfg["timeout_s_per_sim_ms"]))
+                            timeout_s_per_sim_ms=float(cfg["timeout_s_per_sim_ms"]),
+                            hang_timeout_s=float(cfg["hang_timeout_s"]))
 
     return factory
 

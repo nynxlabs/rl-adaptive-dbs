@@ -144,15 +144,42 @@ def test_plant_fails_loudly_and_kills_the_model(tmp_path, misbehave, error):
     assert p._link is None
 
 
-def test_plant_timeout_kills_the_model(tmp_path):
-    p = make(tmp_path, timeout_slack_s=1.0, timeout_s_per_sim_ms=0.0)
+def test_plant_timeout_kills_the_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(plant_mod._Link, "poll_s", 0.2)
+    p = make(tmp_path, timeout_slack_s=1.0, timeout_s_per_sim_ms=0.0, hang_timeout_s=2.0)
     p.misbehave, p.pidfile = "hang", tmp_path / "pid"
     p.reset()
     pid = int((tmp_path / "pid").read_text())
     t0 = time.monotonic()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError, match="wall time"):
         p.step(0.1, StimCommand(amplitude=1.0))
     assert time.monotonic() - t0 < 10
+    assert gone(pid)
+
+
+def test_plant_cpu_budget_kills_a_spinning_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(plant_mod._Link, "poll_s", 0.2)
+    p = make(tmp_path, timeout_slack_s=1.0, timeout_s_per_sim_ms=0.0, hang_timeout_s=60.0)
+    p.misbehave, p.pidfile = "spin", tmp_path / "pid"
+    p.reset()
+    pid = int((tmp_path / "pid").read_text())
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError, match="CPU-s"):
+        p.step(0.1, StimCommand(amplitude=1.0))
+    assert time.monotonic() - t0 < 15
+    assert gone(pid)
+
+
+def test_plant_survives_a_stall_longer_than_the_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(plant_mod._Link, "poll_s", 0.2)
+    p = make(tmp_path, timeout_slack_s=1.0, timeout_s_per_sim_ms=0.0, hang_timeout_s=60.0)
+    p.misbehave, p.pidfile = "stall", tmp_path / "pid"
+    p.reset()
+    pid = int((tmp_path / "pid").read_text())
+    try:
+        p.step(0.1, StimCommand(amplitude=1.0))  # the model is silent 3 s (no CPU), past the 1 s budget
+    finally:
+        p.close()
     assert gone(pid)
 
 
