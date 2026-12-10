@@ -151,6 +151,26 @@ components:
     rights: {license: CC-BY-4.0, ai_tools: allowed}
     credit: "Method: Fleming, Orłowski, Lowery & Chaillet (2020), CC BY. Our implementation, written from the paper only; the scenarios and measures are in adapters/scenarios/fleming2020_selftuning.py."
 
+  - id: plant.holgado2010
+    name: Delayed STN-GPe firing-rate plant (Nevado-Holgado et al. 2010, as Join et al. 2026 print it)
+    kind: plant
+    mode: own
+    license: Apache-2.0
+    path: plants/parkinsons/holgado2010/
+    spec: join2026
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Model: Nevado-Holgado, Terry & Bogacz (2010), J Neurosci; equations and values from Join, Orłowski, Chaillet, Lowery, Mounier & Fliess (2026), CC BY 4.0 (HAL hal-05551494). Our implementation, written from the Join paper."
+
+  - id: controller.join2026
+    name: Model-free intelligent proportional (iP) controller and beta peak-to-peak readout (Join et al. 2026)
+    kind: controller
+    mode: own
+    license: Apache-2.0
+    path: controllers/parkinsons/baselines/model_free_ip.py
+    spec: join2026
+    rights: {license: CC-BY-4.0, ai_tools: allowed}
+    credit: "Method: Join, Orłowski, Chaillet, Lowery, Mounier & Fliess (2026), CC BY 4.0 (HAL hal-05551494); model-free control after Fliess & Join. Our implementation, written from the paper; the readout is adapters/beta_p2p.py and adapters/join2026_panels.py runs its three scenarios."
+
   - id: code.self-tuning-control
     name: Firing-rate model code linked by Fleming, Orłowski, Lowery & Chaillet 2020
     kind: code

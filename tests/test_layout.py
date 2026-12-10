@@ -8,4 +8,5 @@ def test_packages_import():
     import controllers.parkinsons.rl.ddpg  # noqa: F401
     import controllers.parkinsons.rl.sea_dbs  # noqa: F401
     import controllers.parkinsons.rl.snn  # noqa: F401
+    import plants.parkinsons.holgado2010  # noqa: F401
     import plants.parkinsons.kumaravelu2016  # noqa: F401
