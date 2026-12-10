@@ -193,6 +193,10 @@ def _scenario(config: dict, seed: int, name: str, p_high: float, gamma: bool, no
         tr = _win(r, 0.0, 0.5)
         x_ol = r["x1"][tr, 0]
         feats["transient_change"] = np.abs(r["x1"][tr, 1] - x_ol).max() / max(np.ptp(x_ol), 1e-12)
+    # for the held figure-value panels (join-fig2/3/4-values): the closed-loop input between the
+    # control onset and the cortical step, and the open-loop readout's early transient peak
+    feats["u_mean_02_05"] = r["u"][_win(r, 0.2, 0.5), 1].mean()
+    feats["ycc_open_max_0_03"] = r["ycc"][_win(r, 0.0, 0.3), 0].max()
     names = ["open", "closed"] + [f"ref{ref:g}" for ref in extra_refs]
     out = _curves(r, names)
     out["features"] = _table(feats)
