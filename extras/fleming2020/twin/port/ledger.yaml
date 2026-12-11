@@ -483,7 +483,7 @@ entries:
       - "twin: extras/fleming2020/twin/fleming_twin/network.py:143-165 (state in dtype, times float64); extras/fleming2020/twin/parity/net.py:31"
       - "check: extras/fleming2020/twin/parity/cells.py (--dtype f32), extras/fleming2020/twin/parity/net.py (--f32)"
     tested_on: {seeds: [0], runs: ["twin/runs/cells_parity_f32.json", "twin/runs/neuron/b/twin_f32_vs_base.json"], tier: "a, b",
-                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) pending"}
+                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) twin-only, float32 vs float64 by the pre-registered test: independent steady states pass all 26 primary metrics, shared ones pass 25 with CL P inconclusive (CI [-0.08, +0.38] vs delta 0.36); vs NEURON pending"}
     decided: 2026-12-10
 
   - id: port.float32_safe_arithmetic
@@ -566,13 +566,14 @@ entries:
             check: "twin-only: the same statistics from 16 independent steady states (--indep, keys 2000+s)"}
     source: reference-code
     reason: "The twin can't load NEURON's SaveState files, and doesn't need to: step (c) compares statistics, not trajectories. So each simulator makes its own five steady states and shares them across seeds the same way. The twin-only check with 16 independent steady states tests whether sharing changes the statistics."
-    status: proposed
+    status: testing
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:369 (run_to_steady_state), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:469 (run_from_steady_state)"
       - "replaces: extras/fleming2020/twin/parity/neuron_c_lane.sh:10-17 (NEURON seeds from steady-state-ss(s mod 5))"
       - "twin: extras/fleming2020/twin/parity/stats.py:53-71 (steady states for keys 1000-1004, then copies)"
       - "check: extras/fleming2020/twin/PARITY.md:31-43, :73-75"
-    tested_on: {seeds: [], runs: [], tier: c, result: "pending (step (c) running)"}
+    tested_on: {seeds: [0-15, 2000-2015], runs: ["twin/runs/twin-c/f64_indep_vs_shared.json"], tier: c,
+                result: "twin-only half: 16 independent steady states vs 5 shared, float64, pre-registered test with the shared set as reference: pass on all 26 primary metrics (closest OFF B, CI [-4e-7, +4.2e-5] vs delta 4.5e-5). The NEURON half waits on the NEURON (c) runs"}
     decided: 2026-12-10
 
   # ------------------------------------------------------------------ dropped or simplified
