@@ -139,6 +139,12 @@ set and checks every new branch is gated):
   360 ms until our plan changed the amplitude (§ Closed-loop plant). We haven't checked longer, so
   we don't promise bit-identity over 130 s.
 
+The fourth, `patches/0004-checkpoints.patch`, adds two hooks to the DBS script's controller loop
+(4 lines), both inert unless the run is stepped: at the top of the loop a resumed run skips the
+calls it made before its checkpoint (`stepper.skip_call`, which puts the saved loop state back
+before the first call after it), and at the bottom of the loop the model saves a checkpoint when
+the plant asked for one (`stepper.end_of_call`). § Checkpoints.
+
 ## Running
 
 ```bash
@@ -347,7 +353,10 @@ uv run python -m extras.fleming2020.selftuning_panel \
 
 Start all twelve as background processes of one job. Each process gets its own model folder (`…-p<pid>-<n>`), and a
 per-seed lock lets only one of them check or rebuild the steady state at a time. A saved run is reused
-only when its settings and the plant's `identity` (patches, `stepper.py`, memory mode) match.
+only when its settings and the plant's `identity` match: the patches, our glue on both sides of the pipe
+(`stepper.py`, `runner.py`, `_boot.py`, `plant.py`, and `fetch.py` with the upstream pin) and the memory
+mode. A stopped run resumes from its newest checkpoint when started again the same way (`--fresh` starts
+it over); § Checkpoints.
 
 **Smoke tool:** `plant_smoke.py` drives the plant through a fixed amplitude and drive plan and saves
 per-call records and signals:
@@ -356,6 +365,86 @@ per-call records and signals:
 timeout 2700 uv run python extras/fleming2020/plant_smoke.py --out runs/fleming2020/plant-smoke/s0 \
     --plan '[[0, 2.5, "high"], [0.36, 0, "high"], [0.62, 0, "low"]]' --duration 0.9
 ```
+
+### Checkpoints
+
+A 130 s run takes 8.5-17 h alone and days side by side, so it saves its state as it goes and
+resumes after a stop (a killed job, a machine restart) instead of starting over. The scenario
+runner (`adapters/scenarios/fleming2020_selftuning.py`, `run_scenario(..., checkpoints=…)`) does
+this through pawtrace's checkpoint store (`pawtrace.checkpoint`; the pawtrace repo's
+`docs/checkpoints.md`): one lane per run (`<scenario>-<controller>-s<seed>`), a checkpoint every
+10 min of wall time by default (`checkpoint_every_s`, or `checkpoint_every_steps`), the newest 3
+kept (`checkpoint_keep`), each committed atomically. Under `pawtrace run` they live in its store
+(`runs/<paper>/<panel>/checkpoints/` in the pawtrace project); from `selftuning_panel.py` in
+`<run_dir>/checkpoints/`. A finished run deletes its checkpoints and lists where it resumed in its
+result's `meta.checkpoints`.
+
+A checkpoint after step `k` holds:
+
+- **the model process** (`plant/model/`, written by `stepper.py` at the end of controller call
+  `k`, after the call's DBS segment is written and its recordings cleared, before it simulates
+  on): NEURON's `SaveState` (`neuron.bin`: every section's and mechanism's state, the whole
+  parameter array of mechanisms with a NET_RECEIVE block, and the event queue with spikes in
+  flight on their synaptic delays), and what NEURON doesn't hold (`model.npz`, `model.json`): the
+  script's three LFP streams, `next_DBS_pulse_time` and the other loop variables, the 202 sliding
+  DBS window vectors, the cortical bias (an IClamp parameter, outside SaveState), the controller
+  histories and the stepper's counters;
+- **the plant's side** (`plant/plant.json`, `plant.npz`): call counter, stimulation state, drive
+  level, per-call history, the pre-DBS LFP, and the plant identity, seed and drive schedule it
+  was made with;
+- **the controller** (its gain, step counter, last reading: plain JSON floats, exact) and **the
+  scenario** (every logged row, the last observation, `beta` and `mu`).
+
+**Random numbers.** The model draws all of them while it builds the network (numpy's global
+RNG, seeded by `_boot.py`: the membrane-noise vectors; fixed seeds for connectivity and
+weights), none while stepping; a resumed run rebuilds the network from the same seed, so it holds
+the same numbers. The plant and the self-tuning controller draw none. (The mock plant's RNG
+state is saved in full.)
+
+**Resuming.** `FlemingPlant.load_checkpoint` starts the model with `runner.py step --resume`: it
+builds the network as usual, loads `neuron.bin` where the script loads the steady state, skips
+the calls already made, and puts the rest back before the next call. The model then re-simulates
+the controller period that ended at the checkpoint (it saved before simulating it), and the plant
+checks that observation against the saved one, bit for bit (beta ARV, cortical rate, delivered
+pulses); a mismatch stops the run. So every resume checks itself on one period.
+
+**Current sources are played once.** NEURON's `SaveState` stores each Vector play and record by
+its place in NEURON's list of them, so that list must look the same when a checkpoint loads as
+when it was saved. In the authors' PyNN overlay it doesn't: `_update_iclamp` calls `Vector.play`
+for every injected noise and step source at every `run_until`, and NEURON 7.8's `Vector.play`
+never drops an earlier play of the same vector, so each controller call adds about 300 play
+items (the 200 membrane-noise sources and the 100 cortical-modulation IClamps), some 2 million
+over a 130 s run. Only plays that exist at `finitialize` are ever started, so the added ones never
+fire and the simulation is the same with or without them, but the list grows without end (memory,
+and NEURON walks the whole list after every `run_until`), and `SaveState` writes the added items'
+play index, which NEURON never set: restoring that is a crash or a read past the vector's end. So
+stepped runs play each source once (`stepper.play_current_sources_once`) and still do the rest of
+`_update_iclamp` (the amplitude reset to 0, and the `tstop` breakpoint it inserts into the step
+source's times). A resume gives the step source the breakpoints the stopped run had added before
+the checkpoint loads, and checks the noise sources hold the same numbers. We checked the change
+bit for bit in a small PyNN model with the same overlay (noise and step sources, recorders, a
+played DBS vector, a spike source; straight runs with and without the change identical, resumes
+after calls 0, 1 and 3 identical to the straight run) and in the full model (§ Smoke results,
+speed and memory, *Checkpoints*). `FLEMING_PLAY_EVERY_RUN=1` keeps PyNN's re-plays, for that
+check; such a run can't save a checkpoint.
+
+Two more properties of the authors' code the restore relies on, both checked in small NEURON
+reproductions with the same PyNN overlay:
+
+- **Recorders keep their grid.** After a `SaveState` restore mid-run, 0.5 ms recorders sample at
+  the same times as an unbroken run, with identical values; the one extra sample `stdinit` puts
+  in each recorder is cleared, as the script clears every call's recordings.
+- **Spike sources stop after a restore.** A `SpikeSourceArray` (PyNN's VecStim) sends the one
+  spike it had pending when the state was saved, then no more: the restore brings back its spike
+  index and a pointer into the old process's memory, and the script's `spike_times` reset after
+  loading leaves it waiting for a ping that never comes. So, in the authors' DBS script, the
+  striatal spike sources fall silent once their first spike after the steady state is out
+  (found in a minimal reproduction of the script's load sequence; not yet checked in the full
+  model), as the membrane noise does (§ Running). A resumed run is in the same state as the
+  unbroken one, so this doesn't break resuming; it's the published model's behaviour either way.
+
+**Proof** (seed 0, scenario 2 with the self-tuning controller, shortened): see § Smoke results,
+speed and memory, *Checkpoints*.
 
 ### Drive levels (scenario 2)
 
