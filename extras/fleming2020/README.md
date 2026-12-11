@@ -569,6 +569,29 @@ samples, about 21 GB, plus the temporary arrays the script builds them from) and
 keeps (six populations x 100 cells at 2 kHz, about 1.2 GB at 130 s): over 22 GB, which is why the
 plant runs bounded by default.
 
+**Checkpoints** (Dec 11 2026, seed 0, bounded; § Checkpoints):
+
+- **Model state, step by step.** Six controller calls run straight through, with checkpoints after
+  calls 2, 3 and 4; then a new process resumed from the call-2 checkpoint and saved after calls 3
+  and 4. Each resumed checkpoint matched the unbroken one: the saved state of all 2800 sections
+  (every node's voltage and mechanism states), `model.npz` and `model.json`, and the observations
+  of calls 3, 4 and 5 bit for bit. (`neuron.bin` itself differs only in pointers NEURON writes,
+  which differ between two unbroken runs too.) This check found the spike-source and
+  thalamic-value problems above; both are fixed.
+- **Killed and resumed** (`pawtrace resume-check` on the Table 2 panel: scenario 2, the
+  self-tuning controller, `time_scale` 0.03 so 195 steps, a checkpoint every 20 steps): one run
+  straight through; a second SIGKILLed (its whole process group) 3 s after its 4th checkpoint
+  (step 79), mid-step; a new process resumed it from that checkpoint. The panel's series were
+  identical, and so was every per-step series of the run (beta, θ, μ, delivered amplitude, drive
+  and the rest, 20 series x 195 steps). The straight run took 74 min, the resumed one 11.5 min for
+  its 116 steps, network build included.
+- **Size and time.** A checkpoint is about 8.2 MB at step 19 and 8.5 MB at step 179: `neuron.bin`
+  1.6 MB, `model.npz` 6.6-6.8 MB (mostly the 202 sliding DBS windows and the LFP streams; the
+  controller histories grow it by about 1.5 KB a step), the plant's and scenario's files under
+  0.2 MB. So about 18 MB at the end of a 130 s run (6500 steps), three of them kept. The model
+  writes its part in 0.2 s; pawtrace's hash, fsync and rename add about 0.02 s. At the
+  default of one every 10 min of wall time that is well under 0.1% of a run.
+
 ## Healthy condition: what the authors' code offers
 
 Nothing. The pinned code has one network, the parkinsonian one:
