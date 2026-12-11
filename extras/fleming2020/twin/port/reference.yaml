@@ -106,6 +106,13 @@ tiers:
     status: done
     pointers: ["extras/fleming2020/twin/studies/README.md"]
 
+  - id: table2_twin
+    name: "Table 2 of the self-tuning paper on the twin (planned, after (c) passes)"
+    what: "scenarios 1-3, Table 2's controllers, seeds 0-15, 130 s, float32 if float32 passes (c) (float64 otherwise); scenario 2 low drive 0.218 nA (the ledger default); plus scenario 2 at 0.212 and 0.2195 nA, seeds 0-3. Plan agreed with Devin dec 11 2026"
+    command: "twin/.venv/bin/python twin/studies/selftuning.py run --seed-start <2k> --seeds 2 (one chunk per GPU job until the pawtrace checkpoint interface lands); selftuning.py summary; compare_table2.py"
+    scoring: "Table 2's: every 20 ms step of 130 s, relative signed MSE as % of the same seed's DBS-off run (scenario 3 against scenario 1's), pulse power at Z(t); mean, sd and range over seeds next to the paper's printed Table 2. NEURON's partial Table 2 logs (seed 0) over 0-52.6 s (s1, s3) and 0-70.4 s (s2)"
+    status: planned
+
   - id: speed
     name: "throughput table"
     what: "wall time per 20 ms controller step and simulated ms per wall second (all copies together), with peak GPU memory, per copy count and precision; one 20 ms chunk to compile, then the median of timed chunks; DBS off, past the SynNoise window"
