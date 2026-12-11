@@ -101,16 +101,22 @@ def test_pulse_train_segments_follow_the_script():
         assert j0 > tr.call_step(k) and j0 + len(u) - 1 <= tr.call_step(k + 1)
         assert u[-1] == 0.0
         nxt = nxt2
-    # pulse onsets are 1/130 s apart across segments
+    # pulse onsets are 1/130 s apart across segments, except after a pulse the segment end cuts
+    # short (the script forces each segment's last sample to 0 and restarts from its own next
+    # pulse time, e.g. 7.63 ms after a pulse cut at its first sample)
     tr = dbs.PulseTrain(6000.0, 0.01)
-    on = []
+    on, cut = [], []
     for k in range(20):
         seg = tr.segment(k)
         if seg:
             j0, u = seg
-            on += list(j0 + np.flatnonzero(np.diff(np.concatenate([[0], u])) > 0))
+            o = np.flatnonzero(np.diff(np.concatenate([[0], u])) > 0)
+            on += list(j0 + o)
+            cut += [len(u) - i < 6 for i in o]  # fewer than the 6 samples of a 0.06 ms pulse
     gaps = np.diff(on) * 0.01
-    assert np.all(np.abs(gaps - 1000 / 130) < 0.011)
+    full = ~np.asarray(cut[:-1])
+    assert full.sum() > 40 and np.all(np.abs(gaps[full] - 1000 / 130) < 0.015)  # the script's grid rounding: 7.68-7.70 ms
+    assert np.all(np.abs(gaps[~full] - 1000 / 130) < 0.1)
 
 
 @pytest.mark.skipif(not GPU, reason="the Pallas kernel needs a GPU")
