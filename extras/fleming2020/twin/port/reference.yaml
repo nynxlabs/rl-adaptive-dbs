@@ -92,13 +92,16 @@ tiers:
 
   - id: speed
     name: "throughput table"
-    what: "simulated seconds per wall second, all copies together, and peak memory, per copy count and precision; one 20 ms chunk to compile, then the median of timed chunks"
-    command: "twin/.venv/bin/python twin/parity/speed.py --out twin/runs/speed.json --copies 1 16 64 256 [--cpu]"
+    what: "wall time per 20 ms controller step and simulated ms per wall second (all copies together), with peak GPU memory, per copy count and precision; one 20 ms chunk to compile, then the median of timed chunks; DBS off, past the SynNoise window"
+    command: "twin/parity/speed_lane.sh <out> (GPU, scruff test lane with --gpu, one job at a time); twin/.venv/bin/python twin/parity/speed.py --cpu --copies 1 12 (JAX CPU backend)"
     result:
-      gpu_float64: {B1: 0.009, B16: 0.12, B64: 0.21, B256: 0.30, note: "8.5 ms wall per step at 256 copies; peak 1.12 GB"}
-      gpu_float32: {B1: 0.078, B64: 1.55, B256: 1.97, note: "peak 0.52 GB"}
-      cpu_jax_backend: {float64: {B1: "17.9 sim ms/s", B12: "12.9 sim ms/s"}, float32: {B1: "26.0 sim ms/s", B12: "20.2 sim ms/s"},
-                        source: "twin/runs/speed_cpu.json"}
-      units: "simulated s per wall s, total over copies, unless marked sim ms/s"
-    status: pending
-    note: "partial; the final table is pending. twin/README.md:72-74 points to a PARITY.md § Speed that doesn't exist yet."
+      units: "sim ms/s summed over copies (wall s per 20 ms step, peak VRAM GB)"
+      gpu_float64: {B1: "8.5 (2.36 s, 0.10)", B12: "66 (3.62 s, 0.12)", B64: "218 (5.88 s, 0.34)", B256: "406 (12.6 s, 0.97)",
+                    B512: "367 (27.9 s, 1.9)", B1024: "400 (51.2 s, 3.9)", B1280_max: "410 (62.4 s, 4.9)", B1536: "out of memory"}
+      gpu_float32: {B1: "70 (0.29 s, 0.10)", B12: "448 (0.54 s, 0.11)", B64: "1,408 (0.91 s, 0.18)", B256: "1,829 (2.80 s, 0.53)",
+                    B1024: "1,705 (12.0 s, 2.1)", B2048: "1,735 (23.6 s, 4.2)", B2560_max: "1,735 (29.5 s, 5.2)", B3072: "out of memory"}
+      preallocation: "rows from 1,024 copies up need XLA_PYTHON_CLIENT_PREALLOCATE=true; a pool growing on demand under WSL2 made steps 25-50x slower past ~4 GB"
+      cpu_jax_backend: {float64: {B1: "17.9", B12: "12.9"}, float32: {B1: "26.0", B12: "20.2"}, note: "x86 CPU under load average ~15; Apple Silicon untested"}
+      neuron_same_machine: {one_run: "0.45-0.5 sim ms/s (step (b) harness, load average ~11)", table2_12_wide: "about 6.5 sim ms/s machine-wide (nynx's figure, not measured here)"}
+    status: done
+    pointers: ["extras/fleming2020/twin/PARITY.md § Speed"]
