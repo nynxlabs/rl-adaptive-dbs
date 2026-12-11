@@ -408,3 +408,107 @@ def test_selftuning_panel_factory(tmp_path):
     assert p.max_duration_s == 1.0 and p.bounded
     with pytest.raises(ValueError):
         panel.plant_factory_for(0, {"bogus": 1})
+
+
+# -- checkpoints: the plant's side (save_checkpoint / load_checkpoint; stepper.py § Checkpoints) ---
+CK_SCHEDULE = ((0.0, "high"), (0.04, "low"))
+CK_CMDS = [StimCommand(amplitude=x) for x in (0.0, 1.0, 1.0, 2.5, 2.5, 0.0)]
+
+
+def ckmake(tmp_path, name, schedule=((0.0, "high"),), seed=0, **kw):
+    kw.setdefault("max_duration_s", 1.0)
+    return FakePlant(seed, schedule, steady_state=tmp_path / "ss.bin", out=tmp_path / name, **kw)
+
+
+def ckpt_at_step2(tmp_path, name="a", schedule=CK_SCHEDULE):
+    """Steps 0..2 on a plant; step 2 ends with a checkpoint. Returns (folder, step results)."""
+    p = ckmake(tmp_path, name, schedule)
+    p.reset()
+    results = []
+    try:
+        for i in range(3):
+            if i == 2:
+                p.checkpoint_next_step(tmp_path / "ck")
+            results.append(p.step(0.02, CK_CMDS[i]))
+        p.save_checkpoint(tmp_path / "ck")
+    finally:
+        p.close()
+    return tmp_path / "ck", results
+
+
+def assert_same_values(x, y):
+    assert set(x.values) == set(y.values)
+    for name in x.values:
+        np.testing.assert_array_equal(np.asarray(x.values[name]), np.asarray(y.values[name]), err_msg=name)
+
+
+def test_checkpoint_roundtrip_continues_the_straight_run(tmp_path):
+    a = ckmake(tmp_path, "a", CK_SCHEDULE)
+    a.reset()
+    straight = []
+    try:
+        for i in range(3):
+            if i == 2:
+                a.checkpoint_next_step(tmp_path / "ck")
+            straight.append(a.step(0.02, CK_CMDS[i]))
+        summary = a.save_checkpoint(tmp_path / "ck")
+        for i in range(3, 6):
+            straight.append(a.step(0.02, CK_CMDS[i]))
+    finally:
+        a.close()
+    assert summary["k"] == 3 and summary["model_call"] == 2
+    assert (tmp_path / "ck" / "plant.json").exists() and (tmp_path / "ck" / "model" / "model.json").exists()
+
+    b = ckmake(tmp_path, "b", CK_SCHEDULE)
+    try:
+        first = b.load_checkpoint(tmp_path / "ck")
+        assert (first.t_start_s, first.t_end_s) == (pytest.approx(0.04), pytest.approx(0.06))
+        assert_same_values(first, straight[2].observation)
+        resumed = [b.step(0.02, CK_CMDS[i]) for i in range(3, 6)]
+    finally:
+        b.close()
+    assert (b.resumed_from["k"], b.resumed_from["model_call"]) == (3, 2)
+    for got, want in zip(resumed, straight[3:]):
+        assert_same_values(got.observation, want.observation)
+        assert got.stim == want.stim and len(got.pulses) == len(want.pulses)
+    assert b.history == a.history
+    assert [h["k"] for h in b.history] == [0, 1, 2, 3, 4, 5, 6]
+
+
+def test_load_checkpoint_refuses_another_seed_or_drive_schedule(tmp_path):
+    ck, _ = ckpt_at_step2(tmp_path)
+    for other in (ckmake(tmp_path, "c", CK_SCHEDULE, seed=1), ckmake(tmp_path, "d", ((0.0, "high"),))):
+        with pytest.raises(ValueError, match="other settings"):
+            other.load_checkpoint(ck)
+        assert other._link is None
+
+
+def test_diverging_resume_raises_protocol_error(tmp_path):
+    ck, _ = ckpt_at_step2(tmp_path)
+    p = ckmake(tmp_path, "c", CK_SCHEDULE)
+    p.misbehave, p.pidfile = "diverge", tmp_path / "pid"
+    with pytest.raises(ProtocolError, match="doesn't reproduce"):
+        p.load_checkpoint(ck)
+    assert gone(int((tmp_path / "pid").read_text()))
+    assert p._link is None and p.resumed_from is None
+
+
+def test_save_checkpoint_needs_a_checkpointed_step(tmp_path):
+    p = ckmake(tmp_path, "d")
+    p.reset()
+    try:
+        p.step(0.02, StimCommand(amplitude=1.0))
+        with pytest.raises(RuntimeError, match="checkpoint_next_step"):
+            p.save_checkpoint(tmp_path / "ck")
+    finally:
+        p.close()
+
+
+def test_checkpoints_need_a_bounded_plant(tmp_path):
+    p = ckmake(tmp_path, "e", bounded=False)
+    p.reset()
+    try:
+        with pytest.raises(ValueError, match="bounded"):
+            p.checkpoint_next_step(tmp_path / "ck")
+    finally:
+        p.close()

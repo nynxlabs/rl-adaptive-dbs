@@ -53,6 +53,10 @@ RUNNER = HERE / "runner.py"
 STEADY_STATES = ROOT / "runs" / "fleming2020" / "steady-states"
 
 PROTOCOL = 1               # stepper.PROTOCOL
+CHECKPOINT_FORMAT = "fleming2020-plant-checkpoint/1"
+# What a run's results depend on, besides its settings: our glue (the model process's side and
+# this one), the patches we apply and the upstream pin (fetch.py holds the commit)
+IDENTITY_FILES = ("stepper.py", "runner.py", "_boot.py", "plant.py", "fetch.py")
 PERIOD_S = 0.02            # the script's controller_sampling_time (20 ms)
 FS_HZ = 2000.0             # the script's LFP sampling (rec_sampling_interval 0.5 ms)
 DBS_ONSET_AFTER_SS_MS = 2020.0  # first controller call: steady state + 2000 ms window + 20 ms
@@ -283,15 +287,19 @@ class FlemingPlant:
         self.hello: dict | None = None
         self.pre_dbs_lfp = np.zeros(0)   # the 2.02 s before DBS onset (samples at i/2000 s after the steady state + 0.5 ms)
         self.history: list[dict] = []    # one record per controller call: t, beta, rate, drive, commanded, delivered
+        self._ckpt_req: Path | None = None   # checkpoint_next_step: where the next step's model checkpoint goes
+        self._ckpt_ack: dict | None = None   # the model's report of the checkpoint it wrote
+        self.resumed_from: dict | None = None
 
     # -- Plant ------------------------------------------------------------------------------------
     @property
     def identity(self) -> dict:
-        """What a saved closed-loop run depends on beyond its controller and scenario: the model
-        changes we apply (patches, the stepping driver with its drive levels) and the memory mode.
-        The core scenario runner refuses to reuse a run whose plant identity differs."""
+        """What a saved closed-loop run (or a checkpoint of one) depends on beyond its controller
+        and scenario: the model changes we apply (patches), our glue on both sides of the pipe
+        (``IDENTITY_FILES``, with the upstream pin in fetch.py) and the memory mode. The core
+        scenario runner refuses to reuse a run, or resume a checkpoint, whose plant identity differs."""
         h = hashlib.sha256()
-        for f in sorted((HERE / "patches").glob("*.patch")) + [HERE / "stepper.py"]:
+        for f in sorted((HERE / "patches").glob("*.patch")) + [HERE / name for name in IDENTITY_FILES]:
             h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
         return {"model_sha256": h.hexdigest(), "bounded": self.bounded}
 
@@ -343,12 +351,20 @@ class FlemingPlant:
         t0 = self.t_s
         beta, rate, lfp, pulses = [], [], [], []
         try:
-            for _ in range(n):
+            for i in range(n):
                 k = self._k
                 drive = drive_at(self.drive_schedule, k * PERIOD_S)
-                self._link.send({"type": "cmd", "k": k, "amplitude_mA": float(stim.amplitude),
-                                 "drive": drive if drive != self._drive else None})
+                msg = {"type": "cmd", "k": k, "amplitude_mA": float(stim.amplitude),
+                       "drive": drive if drive != self._drive else None}
+                ckpt = self._ckpt_req if i == n - 1 else None
+                if ckpt is not None:
+                    (ckpt / "model").mkdir(parents=True, exist_ok=True)
+                    msg["checkpoint"] = str((ckpt / "model").resolve())
+                self._link.send(msg)
                 self._drive = drive
+                if ckpt is not None:
+                    self._ckpt_ack = self._recv_checkpoint(k, ckpt)
+                    self._ckpt_req = None
                 obs = self._recv_obs(k + 1, PERIOD_S * 1000.0)
                 got = obs["delivered"]
                 if got is None:
@@ -372,9 +388,98 @@ class FlemingPlant:
                   "cortical_rate": np.asarray(rate, dtype=float)}
         return StepResult(Observation(t0, self.t_s, values, {s.name: s for s in SIGNALS}), Pulses.concat(pulses), stim)
 
+    # -- checkpoints (pawtrace.checkpoint.Checkpointable; the scenario runner drives them) -------------
+    def checkpoint_next_step(self, path: str | Path) -> None:
+        """Have the next ``step`` end with a checkpoint in ``path``: the model process saves its
+        state into ``path/model`` at the end of the step's last controller call (stepper.py
+        § Checkpoints); ``save_checkpoint(path)`` adds this side's after the step returns."""
+        if not self.bounded:
+            raise ValueError("checkpoints need a bounded plant (bounded=True)")
+        if self._link is None:
+            raise RuntimeError("reset() the plant first")
+        self._ckpt_req = Path(path)
+        self._ckpt_ack = None
+
+    def save_checkpoint(self, path: str | Path) -> dict:
+        """This side's state, next to the model's (``checkpoint_next_step(path)`` must have come
+        before the last step). Writes ``plant.json`` and ``plant.npz``; returns a summary."""
+        path = Path(path)
+        ack = self._ckpt_ack
+        if ack is None or Path(ack["path"]) != (path / "model").resolve():
+            raise RuntimeError(f"no model checkpoint in {path}: call checkpoint_next_step({str(path)!r}) before the step")
+        self._ckpt_ack = None
+        np.savez(path / "plant.npz", pre_dbs_lfp=self.pre_dbs_lfp)
+        state = {"format": CHECKPOINT_FORMAT, "k": self._k, "seed": self.seed, "identity": self.identity,
+                 "drive_schedule": [list(x) for x in self.drive_schedule], "max_duration_s": self.max_duration_s,
+                 "stim": dict(vars(self._stim)), "drive": self._drive, "hello": self.hello, "history": self.history,
+                 "model": {x: ack.get(x) for x in ("k", "files", "save_s", "sim_t_ms")}}
+        tmp = path / "plant.json.tmp"
+        tmp.write_text(json.dumps(state))
+        tmp.replace(path / "plant.json")
+        return {"k": self._k, "model_call": ack["k"], "model_save_s": ack.get("save_s"), "model_files": ack.get("files")}
+
+    def load_checkpoint(self, path: str | Path, state: dict | None = None) -> Observation:
+        """In place of ``reset``: start the model from the checkpoint in ``path`` and carry on.
+
+        The model re-simulates the controller period that ended at the checkpoint (it saved its
+        state before simulating it); that observation must equal the saved one to the last bit, or
+        this raises ``ProtocolError``. Returns it, as ``step`` returned it (one call)."""
+        path = Path(path)
+        st = json.loads((path / "plant.json").read_text())
+        if st.get("format") != CHECKPOINT_FORMAT:
+            raise ValueError(f"{path}: not a Fleming plant checkpoint ({st.get('format')!r})")
+        mine = {"seed": self.seed, "identity": self.identity, "max_duration_s": self.max_duration_s,
+                "drive_schedule": [list(x) for x in self.drive_schedule]}
+        theirs = {x: st.get(x) for x in mine}
+        if theirs != mine:
+            raise ValueError(f"{path} was saved by a plant with other settings or code:\n  then {theirs}\n  now  {mine}")
+        self.close()
+        k = int(st["k"])
+        self._drive = st["drive"]
+        out = self._out or (ROOT / "runs" / "fleming2020" / "plant" / f"seed{self.seed}-{os.getpid()}-{id(self):x}")
+        model = (path / "model").resolve()
+        cmd = self.driver_command(Path(out), model / "neuron.bin") + ["--resume", str(model)]
+        self._link = _Link(cmd, Path(out) / "model.log")
+        try:
+            hello = self._link.recv(self.startup_timeout_s, max(self.hang_timeout_s, self.startup_timeout_s))
+            if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL:
+                raise ProtocolError(f"expected hello (protocol {PROTOCOL}), got {hello!r}")
+            if hello.get("resumed_from_call") != k - 1:
+                raise ProtocolError(f"the model resumed from call {hello.get('resumed_from_call')}, expected {k - 1}")
+            obs = self._recv_obs(k, PERIOD_S * 1000.0)
+            last = st["history"][-1]
+            again = self._record(obs, last["commanded_mA"], last["drive"])
+            if again != last:
+                diff = {x: (last.get(x), again.get(x)) for x in last if last.get(x) != again.get(x)}
+                raise ProtocolError(f"the resumed model doesn't reproduce call {k} (saved, now): {diff}")
+        except BaseException:
+            self.close()
+            raise
+        self._k = k
+        self._stim = StimState(**st["stim"])
+        self.hello = st["hello"]
+        self.history = st["history"]
+        self.pre_dbs_lfp = np.load(path / "plant.npz", allow_pickle=False)["pre_dbs_lfp"]
+        self.resumed_from = {"k": k, "model_call": k - 1, "resumed_hello_pid": hello.get("pid")}
+        values = {"beta_arv": np.array([obs["beta_arv"]], dtype=float), "lfp": np.asarray(obs["lfp_mV"], dtype=float),
+                  "cortical_rate": np.array([obs["cortical_rate_pps"]], dtype=float)}
+        return Observation((k - 1) * PERIOD_S, k * PERIOD_S, values, {s.name: s for s in SIGNALS})
+
+    def _recv_checkpoint(self, k: int, path: Path) -> dict:
+        budget = self.timeout_slack_s + self.timeout_s_per_sim_ms * PERIOD_S * 1000.0
+        ack = self._link.recv(budget, max(self.hang_timeout_s, budget))
+        if ack.get("type") != "checkpoint" or ack.get("k") != k:
+            self._link.kill()
+            raise ProtocolError(f"expected the checkpoint of call {k}, got {str(ack)[:200]}")
+        if Path(ack.get("path", "")) != (path / "model").resolve():
+            self._link.kill()
+            raise ProtocolError(f"the model saved call {k}'s checkpoint to {ack.get('path')}, not {path / 'model'}")
+        return ack
+
     # -- the rest -------------------------------------------------------------------------------------
     def close(self) -> None:
         """Stop the model process (``stop``, then its process group is killed)."""
+        self._ckpt_req = self._ckpt_ack = None
         link, self._link = self._link, None
         if link is None:
             return
