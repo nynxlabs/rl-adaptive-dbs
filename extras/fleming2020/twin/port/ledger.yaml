@@ -1,0 +1,678 @@
+# Port ledger: the JAX twin of the Fleming, Dunn & Lowery (2020) NEURON model.
+#
+# One entry per choice we made while porting the authors' NEURON / NMODL / PyNN code to JAX. The entry
+# schema is the pawtrace ledger's (.pawtrace/papers/fleming2020/ledger.yaml). This file sits under
+# extras/fleming2020/ because it cites the authors' code (AGENTS.md rule 4: code facts live only
+# here, never in the paper-side spec or ledger).
+#
+#   type: translation  we reproduce what NEURON does, as closely as the arithmetic allows
+#         deviation    the twin knowingly behaves differently from the NEURON model
+#   source: reference-code  (the authors' code at the pinned commit, plus NEURON / PyNN as it runs it)
+#   status: proposed   not yet checked against NEURON
+#           testing    checked by a parity tier (tested_on says which, and the result); Devin adopts
+#           adopted / rejected / superseded: Devin's calls only. No agent sets 'adopted' here.
+#   evidence: 'replaces:' the NEURON-side file:line the choice stands in for; 'twin:' where the twin
+#           implements it; 'check:' where it is tested. Every path is relative to the repo root.
+#           Upstream line numbers are for the checkout fetch.py makes (the pinned commit with our
+#           patches 0001-0003 applied); the .mod files, the cell classes and the PyNN overlay are
+#           untouched by the patches. What we're checked against: port/reference.yaml.
+#   tested_on: seeds and runs as in pawtrace, plus 'tier' (a | b | c | unit) and 'result'.
+#           Tier (a) = each cell alone, (b) = whole network seed 0 for 1.5 s, (c) = statistics over
+#           16 seeds (pending), unit = the twin's own tests (tests/test_twin.py), which check machinery
+#           but not agreement with NEURON.
+#   decided: every choice dates from the twin's commits on feature/fleming-jax-twin (f4e9bec, b666fd1,
+#           c5156af, 263976c), all on 2026-12-10.
+entries:
+  # ------------------------------------------------------------------ time stepping and events
+  - id: port.fixed_step
+    item: twin.integration_scheme
+    type: translation
+    value: {dt_ms: 0.01, method: "NEURON fixed step, secondorder = 0 (backward Euler)", cvode: off,
+            order: ["threshold checks on v_n start spikes at t_n", "deliver events with time <= t_n + dt/2",
+                    "currents at v_n, electrode inputs read at t_n + dt/2", "backward Euler to v_{n+1}",
+                    "cnexp gates at v_{n+1}, in each DERIVATIVE block's order", "synapse release() at t_{n+1}"],
+            time: "t_{n+1} = (t_n + dt/2) + dt/2, accumulated in float64"}
+    source: reference-code
+    reason: "The authors run NEURON's default fixed-step method (CVode is switched off, dt = 0.01 ms). We copy its order of operations inside a step exactly, because the parity checks showed each part matters at the 1e-6 mV level: where the electrode inputs are read, when gates move, when synaptic R is updated. NEURON also builds t by adding dt/2 twice per step, so after many steps t drifts slightly off the 0.01 ms grid; we accumulate t the same way so that event times compare the way NEURON compares them."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:129 (setup(timestep=0.01)), :141-142 (cvode.active(0))"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:129, :139-140 (same, steady-state script)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Axon_I_Na.mod:56 (SOLVE states METHOD cnexp; every channel .mod does the same)"
+      - "replaces: NEURON 7.8.2's own fixed-step loop (fadvance), not part of the authors' code"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:10-15 (the order), :207-267 (the step)"
+      - "twin: extras/fleming2020/twin/fleming_twin/synapse.py:40-42 (advance_time)"
+      - "twin: extras/fleming2020/twin/fleming_twin/mech.py:5-14, :63-72 (backward Euler, cnexp)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cells.py:33-40 (membrane_update)"
+      - "check: extras/fleming2020/twin/PARITY.md:112-116 (what the cell checks pinned)"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity.json", "twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "a, b",
+                result: "(a) 25 cases, max |dv| <= 7.9e-7 mV, every spike identical; (b) no divergence in 1.5 s, 43,697 identical spikes"}
+    decided: 2026-12-10
+
+  - id: port.event_times
+    item: twin.event_timing
+    type: translation
+    value: {spike_event_time: "t_n + 1e-10 + NetCon delay", striatal_event_time: "train time + delay (exact)",
+            dtype: "float64 even when the state is float32", delays: "whole steps (each projection has one delay)",
+            net_receive_time: "the event's own time", same_step_order: "by exact time; ties to the lowest fan-in index (presynaptic cells ascending)"}
+    source: reference-code
+    reason: "NEURON's threshold detection sends a spike event stamped t + 1e-10 (every spike time it records carries that offset), and NET_RECEIVE runs with t set to the event's own time, not the step's. When several events fall in one step NEURON delivers them in order of these exact float64 times. We store each history slot's event time in float64 (hist_t) and NEURON's accumulated t in float64, whatever dtype the cell state uses, so the order is NEURON's. Ties go to the lowest index in each target's fan-in list, which we sort by presynaptic index because NEURON's threshold checks run over sources in creation order. Striatal spikes come from VecStim-like sources whose events carry the train time exactly, so they get no 1e-10."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Destexhe_Static_AMPA_Synapse.mod:135-191 (NET_RECEIVE; tLast = t uses the event time)"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:291-302 (the projections and their delays, via the *_Connections.txt files)"
+      - "twin: extras/fleming2020/twin/fleming_twin/synapse.py:45 (SPIKE_EPS), :54-64 (time order; :61 ties to the lowest index)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:159-162 (flag, hist, hist_t and t; float64), :217-219 (spike slot and its time), :234-241 (arrival times)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:78-86 (fan-in sorted by presynaptic index; delay in whole steps)"
+      - "twin: extras/fleming2020/twin/parity/net.py:31 (float32 state, float64 event times)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b,
+                result: "no divergence in 1.5 s with these times; before them the twin diverged at 35.2 ms (interneuron 57, twin/runs/neuron/b/twin_vs_base.json)"}
+    decided: 2026-12-10
+
+  - id: port.destexhe_synapse
+    item: twin.synapses
+    type: translation
+    value: {per_cell: "one AMPA_S and one GABAa_S point process, every NetCon onto that receptor targets it",
+            gmax: "the weight of the spike that turns an idle pulse on; weights don't add",
+            pulse_end: "integer step counter 'off' (arrival step + 30) plus the float64 time 'toff' (last spike time + Cdur 0.3 ms)",
+            same_step_order: "a spike at or before toff keeps the pulse (and its gmax) on; one after toff starts a new pulse with its own weight",
+            release: "R(t) through the mod file's 2001-point exptable, at t_{n+1}; the step's current uses R(t_n) and v_n",
+            AMPA: {Cmax: 0.5, Alpha: 0.94, Beta: 0.18, Erev: 0}, GABAa: {Cmax: 0.5, Alpha: 10.5, Beta: 0.166, Erev: -80}}
+    source: reference-code
+    reason: "The authors' static Destexhe synapses are a small state machine: a spike turns the transmitter pulse on if it's off (tLast = t, R0 = R, gmax = that NetCon's weight), every spike reschedules the end at t + Cdur, and only the newest spike's end event turns the pulse off. We keep exactly that per cell, which costs a handful of numbers instead of per-spike kernels. The step at which the pulse ends is an integer counter, but which goes first when an end and a new spike fall in the same step is decided by comparing their float64 times, as NEURON's queue does. Getting that order wrong (end first, always) made the twin diverge at 35.2 ms in step (b); with NEURON's times it never diverges in 1.5 s."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Destexhe_Static_AMPA_Synapse.mod:71-79 (parameters), :98-107 (INITIAL), :109-126 (BREAKPOINT, release), :144-174 (spike: on, gmax = weight, net_send(Cdur, nspike)), :177-183 (end of the newest spike's pulse), :194-202 (exptable, TABLE FROM -10 TO 10 WITH 2000)"
+      - "replaces: extras/fleming2020/.upstream/Destexhe_Static_GABAA_Synapse.mod:73-77, :119-123, :168, :173, :177, :195 (same machine, GABAa kinetics)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:168-169 (one AMPA_S and one GABAa_S per cell; same in every class)"
+      - "twin: extras/fleming2020/twin/fleming_twin/synapse.py:28 (EXPTABLE), :31-37 (kinetics), :48-51 (state), :54-77 (deliver; :66 the end-vs-arrival rule, :75-76 off/toff), :80-87 (release)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:202 (Cdur in steps), :225-243 (arrivals), :264-266 (release at t_{n+1})"
+      - "check: extras/fleming2020/twin/PARITY.md:131-136 (the 35.2 ms divergence and its fix)"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity.json", "twin/runs/neuron/b/twin_vs_base.json", "twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "a, b",
+                result: "(a) the *_syn cases match to <= 7.8e-8 mV with identical spikes; (b) diverged at 35.2 ms with end-first ordering, no divergence in 1.5 s with exact-time ordering"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ the cortical cell
+  - id: port.cortical_cable
+    item: twin.cortical_morphology
+    type: translation
+    value: {nodes: 137, chain: "soma(1) - AIS(5) - 10 x [myelin(11) - node(1)] - collateral(11)", Ra_ohm_cm: 150,
+            solve: "tridiagonal (Thomas) along the chain", junction_nodes: "zero-area section-end nodes folded into series resistances",
+            collateral_end_node: dropped, segment_area: "pi * diam * L / nseg"}
+    source: reference-code
+    reason: "The authors' pyramidal cell is an unbranched cable, so NEURON's matrix is tridiagonal and a Thomas solve along the chain gives the same backward-Euler step. NEURON also keeps a zero-area node at every section's 1-end. A junction node carries no membrane current, so we eliminate it exactly (its two half-segment resistances in series); the collateral's free end node is read by nothing and is dropped. Segment areas are pi*diam*L/nseg, which is what NEURON computes when a section has no 3-d points."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:104-132 (soma, AIS, myelin/node loop, collateral), :205-209 (default geometry)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cable.py:5-10 (what's folded and dropped), :31-38 (parameters), :61-87 (build_geometry; :69-75 series resistances), :104-112 (couplings), :115-132 (thomas), :158-176 (step)"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a,
+                result: "7 cortical cases (bias, steps, all-node steps, synaptic, DBS near/far), max |dv| <= 7.9e-7 mV over soma, AIS, middle node and collateral; every spike identical"}
+    decided: 2026-12-10
+
+  - id: port.nmodl_tables
+    item: twin.channel_tables
+    type: translation
+    value: {range: "-100 to 100 mV", points: 401, lookup: "linear interpolation, the end values outside the range",
+            tabulated: "the functions each TABLE statement lists (Foust Na: m_inf, tau_m, h_inf, tau_h; Kv: n_inf, tau_n; Kd: m_inf, h_inf; Pospischil: alpha/beta; M: p_inf, tau_p; thalamus: h_inf, m_inf, tau_h, r_inf, p_inf, tau_r)",
+            untabulated: "pSTN.mod and pGPeA.mod have no TABLE: formulas evaluated directly"}
+    source: reference-code
+    reason: "Every channel file except the STN and GP ones declares TABLE ... FROM -100 TO 100 WITH 400, so NEURON never evaluates those rate functions at v; it interpolates a 401-point table. We build the same tables from the mod files' formulas (with their vtrap) and interpolate the same way. For the Foust axon we tabulate m_inf, tau_m, h_inf, tau_h rather than alpha and beta, which is what the TABLE lists and what the DERIVATIVE block uses. Without the tables, voltages differ from NEURON's at about the 1e-4 mV level."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Cortical_Axon_I_Na.mod:76, Cortical_Axon_I_Kv.mod:70, Cortical_Axon_I_Kd.mod:76, Cortical_Soma_I_Na.mod:73, Cortical_Soma_I_K.mod:69, Cortical_Soma_I_M.mod:69, Interneuron_I_Na.mod:76, Interneuron_I_K.mod:72, Thalamic_I_Na_K.mod:77, Thalamic_I_T.mod:69 (each TABLE statement; all under extras/fleming2020/.upstream/)"
+      - "twin: extras/fleming2020/twin/fleming_twin/mech.py:12-14, :26-51 (Table), :54-60 (vtrap), :79-132 (the tables)"
+      - "twin: extras/fleming2020/twin/fleming_twin/kernels.py:30-35 (the same tables packed for the GPU kernel), :49-59 (in-kernel lookup)"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a, result: "all 25 cases within 7.9e-7 mV"}
+    decided: 2026-12-10
+
+  - id: port.pallas_cable_kernel
+    item: twin.cable_gpu_kernel
+    type: translation
+    value: {backend: "Pallas (Triton) on a GPU; plain XLA (cable.step) elsewhere", block_lanes: 128,
+            in_kernel: "Foust currents, forward and backward Thomas sweeps, gate updates with in-kernel gathers from the 401-point tables",
+            in_xla: "the soma row's Pospischil current and gates", agreement: "1e-12 mV in float64 against cable.step (README); unit test bound 1e-9 over 50 steps"}
+    source: reference-code
+    reason: "On a GPU, two lax.scan sweeps over 137 nodes become hundreds of tiny kernel launches per step. One kernel per step for a block of lanes does the axon's whole step row by row with the same arithmetic as cable.step, so it is a faster route to the same numbers, not a different model. It is the layout we ran step (b) with."
+    status: testing
+    evidence:
+      - "replaces: the same NEURON cable step as port.cortical_cable (no separate upstream code)"
+      - "twin: extras/fleming2020/twin/fleming_twin/kernels.py:44-119 (kernel; :72-93 forward sweep, :101-117 backward sweep and gates), :122-133 (pallas_call), :136-151 (cable_step)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:166-176 (kernel chosen automatically on a GPU)"
+      - "check: extras/fleming2020/twin/tests/test_twin.py:116-130 (Pallas vs XLA, 100 and 300 lanes, 50 steps, < 1e-9)"
+      - "check: extras/fleming2020/twin/README.md:59-60 (agreement to 1e-12 mV in float64)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "b, unit",
+                result: "(b) run with --pallas: no divergence in 1.5 s; unit test passes on a GPU"}
+    decided: 2026-12-10
+
+  - id: port.pospischil_soma
+    item: twin.cortical_soma
+    type: translation
+    value: {channels: "leak, Na (m^3 h), K (n^4), M (p)", g: {gl: 1.0e-4, el: -70, gna: 0.05, ena: 50, gk: 0.005, ek: -100, gm: 7.0e-5},
+            init: "m = h = n = 0, p = p_inf(v)", where: "XLA, outside the Pallas kernel"}
+    source: reference-code
+    reason: "The cortical soma carries the Pospischil channels instead of the Foust axon ones. Its current and its four gates are one row, so we keep them in plain XLA and hand the kernel the soma row's current and conductance. Gates use cnexp in the alpha/beta form, at v_{n+1}."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:104-105 (the soma's four mechanisms)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Soma_I_Na.mod:52-66 (BREAKPOINT, INITIAL m = h = 0, DERIVATIVE), Cortical_Soma_I_M.mod:58-60 (p = p_inf), Cortical_Soma_I_M.mod:36 (tau_max)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cable.py:38 (conductances), :94-101 (init), :135-142 (soma_current), :188-191 (soma_gates)"
+      - "twin: extras/fleming2020/twin/fleming_twin/kernels.py:136-151 (soma row in XLA, the rest in the kernel)"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity.json", "twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "a, b",
+                result: "(a) cortical soma within 7.9e-7 mV; (b) cortical soma within 4.6e-8 mV over 1.5 s"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ the other cells
+  - id: port.single_compartment_cells
+    item: twin.cell_models
+    type: translation
+    value: {interneuron: "Pospischil fast-spiking soma: leak, Na, K; L = diam = 35/25 um, cm 1",
+            stn: "Otsuka (pSTN.mod): Na, KDR, KA, KAHP, CaT, CaL, calcium pool; 60 x 60 um, cm 1",
+            gpe_gpi: "Terman (pGPeA.mod): Na, KDR, KAHP, CaT, calcium pool; 60 x 60 um, cm 1; GPe and GPi differ only in bias",
+            thalamus: "Rubin & Terman: leak, Na/K with instantaneous m_inf, T; 100 x 100 um, cm 100",
+            bias_nA: {ctx: 0.245, int: 0.070, stn: -0.125, gpe: -0.009, gpi: 0.006, thal: 0.0},
+            concentrations: {nai: 10, nao: 108, ki: 105, ko: 3, cao: 2, cai0: 5.0e-6}, celsius: 6.3,
+            gate_order: "each DERIVATIVE block's order; STN/GP r_inf and d2_inf from the cai before this step's update",
+            thalamus_breakpoint: "m_inf and p_inf as the last state update left them (at v_n)"}
+    source: reference-code
+    reason: "Each cell is one isopotential compartment with the authors' geometry, densities and bias currents. Integration is the same backward Euler + cnexp as the cable. The details that the per-cell checks turned out to need: the STN and GP calcium-dependent gates read cai before cai moves (evaluate_fct2(cai) comes before cai' in the DERIVATIVE block); the thalamic Na and T currents use the m_inf and p_inf values that settables() left in the previous state update; celsius stays at NEURON's default 6.3 because neither the scripts nor PyNN change it."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:223-229 (interneuron), :278-292 (STN and ion concentrations), :338-353 (GP), :407-413 (thalamus), :271, :331, :399-406, :458-460 (default parameters)"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:169-175 (bias currents per population)"
+      - "replaces: extras/fleming2020/.upstream/pSTN.mod:210-229 (BREAKPOINT), :231-252 (DERIVATIVE, evaluate_fct2(cai) at :239 before cai' at :245)"
+      - "replaces: extras/fleming2020/.upstream/pGPeA.mod:151-165 (BREAKPOINT), :167-179 (DERIVATIVE)"
+      - "replaces: extras/fleming2020/.upstream/Thalamic_I_Na_K.mod:56-81, Thalamic_I_T.mod:50-75 (m_inf, p_inf set in settables, used in BREAKPOINT)"
+      - "replaces: extras/fleming2020/.upstream/Interneuron_I_Na.mod:55-81"
+      - "twin: extras/fleming2020/twin/fleming_twin/cells.py:19-40 (geometry, membrane step), :47-60 (interneuron), :64-105 (STN), :109-132 (GP), :139-154 (thalamus)"
+      - "twin: extras/fleming2020/twin/fleming_twin/mech.py:135-191 (STN/GP rates and constants), :137 (celsius)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:52 (bias currents)"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a,
+                result: "18 non-cortical cases (bias, steps, synaptic, GPe DBS, thalamic drive and rebound): max |dv| <= 2.6e-7 mV, every spike identical"}
+    decided: 2026-12-10
+
+  - id: port.faraday_as_compiled
+    item: twin.faraday
+    type: translation
+    value: {FARADAY: 96485.3, not: "96485.309 (hoc's h.FARADAY)", used_in: "STN and GP reversal potentials and calcium influx"}
+    source: reference-code
+    reason: "pSTN.mod and pGPeA.mod declare FARADAY = (faraday) (coulomb). The value nocmodl compiled into these mechanisms with NEURON 7.8.2 is 96485.3, not the 96485.309 hoc reports. With hoc's value the STN and GP traces drift 0.1-0.5 mV from NEURON's; with 96485.3 they match to 1e-7 mV or better (2.6e-7 with GPe DBS pulses). So this matches what NEURON actually ran, even though it differs from the constant a reader would look up."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/pSTN.mod:32, :213-216, :245"
+      - "replaces: extras/fleming2020/.upstream/pGPeA.mod:30, :154-157, :176"
+      - "twin: extras/fleming2020/twin/fleming_twin/mech.py:135-146 (FARADAY at :136, reversal potentials, e_ca)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cells.py:101-105 (calcium influx)"
+      - "check: extras/fleming2020/twin/PARITY.md:114-115"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a, result: "the 10 STN/GPe/GPi cases <= 7.8e-8 mV, except gpe_dbs at 2.6e-7 mV; with 96485.309 they were 0.1-0.5 mV off"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ DBS
+  - id: port.dbs_extracellular
+    item: twin.collateral_stimulation
+    type: translation
+    value: {ve_mV: "I(t) * rx * 1e6, I in mA (cathodic < 0), rx in MOhm per collateral segment",
+            rx: "(rho / 4 pi) / distance * 0.01, rho = 1 / (0.27 S/m * 1e-2)",
+            model: "activating function: Ve enters as axial current G * (Ve_j - Ve_i) between neighbours, Ve = 0 off the collateral",
+            approximation: "NEURON's extracellular layer (xg = 1e9) pins vext to e_extracellular to about 1e-9 mV; we take vext = Ve exactly"}
+    source: reference-code
+    reason: "The collateral carries NEURON's extracellular mechanism and xtra, which sets e_extracellular = is * rx * 1e6 before each BREAKPOINT. With the default xg = 1e9 S/cm2 the extracellular node sits on e_extracellular to about 1e-9 mV, so the stimulus acts only through the axial currents. We add Ve to the collateral nodes' potentials inside the same tridiagonal step, which is the activating-function form of the same equations. Transfer resistances use the scripts' formula on the authors' position file."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/xtra.mod:35-37 (BEFORE BREAKPOINT ex = is*rx*(1e6))"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:139-154 (extracellular, xtra, pointers)"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:242 (stimulating electrode), :249 (collateral distances), :334-338 (sigma, rho, collateral_rx), :347 (assigned to cells)"
+      - "replaces: extras/fleming2020/.upstream/Electrode_Distances.py:85-100 (segment centres along z)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cable.py:12-16 (why), :169-174 (Ve in the solve)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:95-104 (rx), :252-254 (ve into the cable step)"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a,
+                result: "cortical_dbs_1mA, _2.5mA, _far_2.5mA within 7.9e-7 mV, every spike identical. The rx values in (a) come from the authors' saved distance file; the twin's own rx (computed from cortical_xy_pos.txt) is not compared with NEURON's yet, and (b) runs without DBS"}
+    decided: 2026-12-10
+
+  - id: port.vector_play_continuous
+    item: twin.dbs_signal_read
+    type: translation
+    value: {read_at: "t_n + dt/2", value: "mean of the samples at t_n and t_{n+1}", applies_to: "collateral is_xtra and every GPe DBS IClamp"}
+    source: reference-code
+    reason: "The script plays the DBS vectors with Vector.play(..., continuous=1). We tested two hypotheses against NEURON's traces (interpolate at t_n + dt/2, or extrapolate from the last sample reached); interpolation at the middle of the step matched. On the 0.01 ms sample grid that is the mean of the samples at t_n and t_{n+1}."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:395 (collateral), :427 (GPe IClamps)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:15-17, :107-108, :115 (0.5 * (col[i] + col[i+1]))"
+      - "check: extras/fleming2020/twin/parity/cells.py:33-44 (both hypotheses, --dbs-play interp|extrap)"
+      - "check: extras/fleming2020/twin/PARITY.md:112-113"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a, result: "cortical DBS cases <= 7.9e-7 mV, gpe_dbs 2.6e-7 mV with interp"}
+    decided: 2026-12-10
+
+  - id: port.dbs_pulse_train
+    item: twin.dbs_waveform
+    type: translation
+    value: {frequency_Hz: 130, pulse_ms: 0.06, shape: "monophasic, cathodic on the collaterals",
+            segments: "one per 20 ms controller call, from the next pulse time to the next call, at that call's amplitude; skipped when the next pulse falls after the next call",
+            segment_end: "the last sample of every segment forced to 0 (as generate_DBS_Signal does)",
+            onset: "first call = steady state + 2000 + 20 ms; zero before", unit_pattern: "built once at amplitude 1, scaled per segment per copy"}
+    source: reference-code
+    reason: "We copy the script's generate_DBS_Signal unchanged (scipy.signal.square, the forced 0 at the end, the next-pulse-time rule) and its per-call segment bookkeeping, so the pulse timing is the script's. Pulse timing never depends on the amplitude, so one unit pattern serves every copy and each copy scales its own segment."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:70-98 (generate_DBS_Signal; :90 DBS_Signal[-1] = 0), :375-389 (initial all-zero vector, first pulse at the first call), :351-359 (call times), :479 (run to call - dt), :511-522 (segment write)"
+      - "twin: extras/fleming2020/twin/fleming_twin/dbs.py:29-40 (the script's function), :47-75 (PulseTrain)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:332-361 (ClosedLoop.step paints the segments)"
+      - "check: extras/fleming2020/twin/tests/test_twin.py:88-113 (segments follow the script's function; onsets 1/130 s apart)"
+    tested_on: {seeds: [], runs: [], tier: unit,
+                result: "unit test passes against the copied script function; no NEURON comparison yet (step (b) runs without DBS; step (c) pending)"}
+    decided: 2026-12-10
+
+  - id: port.gpe_stimulation
+    item: twin.gpe_dbs
+    type: translation
+    value: {current_nA: 100, when: "while the collateral pulse is on", who: "GPe neurons ranked below n_entrained(amplitude) in GPe_Stimulation_Order.txt",
+            n_entrained: "int(np.interp(amp, [0, .25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 4, 5], [0, 0, 0, 1, 4, 8, 19, 30, 43, 59, 82, 100, 100, 100]))"}
+    source: reference-code
+    reason: "The script drives the GPe neurons it calls entrained with a 100 nA copy of the collateral pulse: the segment times -1, positive values set to 100. How many neurons are entrained comes from its precalculated table, and which ones from the order file. We do the same per copy, as a rank test against the copy's n_entrained."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:401-404 (table and order), :408-427 (per-neuron vectors and play), :525-534 (per-call update)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:361-368 (the GPe DBS IClamp)"
+      - "twin: extras/fleming2020/twin/fleming_twin/dbs.py:24-26, :43-44 (table, n_entrained)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:105-107 (gpe_rank)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:108 (rank < n_entrained, times 100 nA)"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: a,
+                result: "(a) gpe_dbs checks the 100 nA pulses into one GPe cell (2.6e-7 mV, 25/25 spikes); the ranking and table are not yet compared with NEURON (step (c) pending)"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ LFP and biomarker
+  - id: port.lfp_currents
+    item: twin.lfp
+    type: translation
+    value: {signal: "bipolar STN LFP: sum over STN cells of (AMPA + GABAa current) times lfp_w", current: "R(t_n) * (v_n - Erev), as NEURON assigns it in step n",
+            sampling: "every 50 steps (0.5 ms, 2 kHz): the value of the step that ends at t = 0.5 j ms"}
+    source: reference-code
+    reason: "The scripts record STN AMPA.i and GABAa.i every 0.5 ms and turn them into a bipolar LFP. A recorded i at t_{n+1} is the current NEURON assigned during step n, so we take R(t_n) and v_n and keep every 50th step's value."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:326-327 (recorders), :133 (0.5 ms), :484-491 (LFP)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:58 (LFP_EVERY), :260-263 (currents and LFP)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:127-133 (2 kHz samples)"
+      - "check: extras/fleming2020/twin/parity/net.py:167-172"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b,
+                result: "LFP within 7.4e-10 relative over 1.5 s. Both sides use the twin's lfp_w here, so this checks the currents and sampling, not the electrode weights (see port.lfp_electrode_weights)"}
+    decided: 2026-12-10
+
+  - id: port.lfp_electrode_weights
+    item: twin.lfp_weights
+    type: translation
+    value: {electrodes_um: {rec1: [0, -1500, 250], rec2: [0, 1500, 250]}, stn_positions: "STN_xy_pos.txt, z = 500 um",
+            distance: "3-d", sigma_S_per_m: 0.27, weight_mV_per_nA: "(1 / 4 pi sigma) * (1/(d1 1e-6) - 1/(d2 1e-6)) * 1e-6"}
+    source: reference-code
+    reason: "Same formula and constants as the script. The script's comment says it uses only xy distances, but distances_to_electrode is called without a mask, so with STN cells at z = 500 um and electrodes at z = 250 um the distance is 3-d; we do the same."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:211-219 (STN positions, z = 500), :240-245 (electrodes, distances), :334 (sigma), :489-490 (weights)"
+      - "replaces: extras/fleming2020/.upstream/Electrode_Distances.py:32-46, :48 (no mask: 3-d distance)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:55-57, :88-94"
+    tested_on: {seeds: [], runs: [], tier: none,
+                result: "not compared yet: neuron_net.py dumps the script's distances (twin/neuron_net.py:171) but parity/net.py doesn't read them"}
+    decided: 2026-12-10
+
+  - id: port.beta_arv
+    item: twin.beta_biomarker
+    type: translation
+    value: {filter: "cheby1(4, 0.5 dB, [21, 29] Hz, band) in b/a form at 2 kHz", window: "the last 4000 samples of the script's STN_LFP stream",
+            arv: "mean |filtfilt(b, a, window)| over samples [-400:-200]",
+            stream: "the script's layout: a 0.0 placeholder, then per call the samples since the last call plus a copy of the last (PyNN's padding)"}
+    source: reference-code
+    reason: "So that the closed loop sees the script's own biomarker, we rebuild the exact stream the script filters, padding copies included, and apply its filter and its tail rule. A unit test builds the stream the way the script does and checks the index map."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:101-108 (make_beta_cheby1_filter), :111-124 (calculate_avg_beta_power), :138 (filter at the recording rate), :351-356 (window and tail lengths), :461, :484-491 (stream built per call), :502 (ARV at each call)"
+      - "replaces: extras/fleming2020/runner.py:386-394 (drop_boundary_repeats: why the padding copies exist)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:249-253 (filter, window, tail), :256-270 (script_stream_index), :273-276 (beta_arv), :306-321 (ClosedLoop._obs)"
+      - "check: extras/fleming2020/twin/tests/test_twin.py:68-85 (stream index matches the script's stream)"
+    tested_on: {seeds: [], runs: [], tier: unit,
+                result: "the stream layout matches a simulated script stream; the beta values are not yet compared with NEURON's (step (c), metric B_ctrl, pending)"}
+    decided: 2026-12-10
+
+  - id: port.controllers_as_is
+    item: twin.controllers
+    type: translation
+    value: {port: none, used: "the authors' Controllers.py classes, imported from .upstream and called once per 20 ms call",
+            open_loop: "Constant_Controller, 2.5 mA, clipped 0-3 mA",
+            closed_loop: {class: standard_PID_Controller, SetPoint: 1.0414e-4, Kp: 0.23, Ti: 0.2, Td: 0, Ts: 0.02, MinValue: 0.0, MaxValue: 3.0}}
+    source: reference-code
+    reason: "Controllers.py imports only math, so the twin calls it unchanged instead of porting it. The ClosedLoop interface returns the beta ARV per copy and takes an amplitude per copy, so any controller with the script's update(state_value, current_time) runs on it."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:371 (PI), :373 (Constant, our patch 0001), :506 (update at each call)"
+      - "replaces: extras/fleming2020/.upstream/Controllers.py:362 (standard_PID_Controller), :410 (update)"
+      - "twin: extras/fleming2020/twin/parity/stats.py:35-41 (the classes, built as the script does), :75-81 (called per call)"
+      - "twin: extras/fleming2020/twin/README.md:47-51"
+    tested_on: {seeds: [], runs: [], tier: c, result: "pending (step (c) compares OL and CL amplitudes and betas over 16 seeds)"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ noise
+  - id: port.noise_injection
+    item: twin.noise_path
+    type: translation
+    value: {membrane_noise: "NoisyCurrentSource N(0, 0.005^2) nA on cortex and interneurons, a new value every 1 ms, held for that ms (steps 100m .. 100m+99)",
+            synnoise: "SynNoise on cortex, interneurons and thalamus: N(0, 0.2^2) nA + the tanh ramp (f0 0, f1 0.3, torn 500, r 60), drawn every step from 50 ms to 250 ms (steps [5000, 25000)), ramp at t_n + dt/2",
+            replay: "step (b) feeds NEURON's recorded draws into the twin"}
+    source: reference-code
+    reason: "PyNN plays the per-ms noise amplitudes as a step function; SynNoise draws a new value in its BEFORE BREAKPOINT block on every step while its self-event window is on. We reproduce where and when each draw enters. Step (b) checks this path by replaying NEURON's own draws: with the same numbers in the same places the rasters stay identical for 1.5 s."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/standardmodels/electrodes.py:242-248 (amplitudes from numpy.random.randn, one per dt = 1 ms), :89 (played as a step function)"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:177-178 (noise from t = 0), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:191-196 (noise from the steady state on)"
+      - "replaces: extras/fleming2020/.upstream/SynNoise.mod:11-20 (defaults), :30-34 (first self-event at del), :40-48 (BEFORE BREAKPOINT draw), :54-66 (on for dur)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:163-165, :426-428 (f0 = 0, f1 = 0.3)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:53-54, :176-178 (synnoise_amp), :251-257 (injection)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:35-36, :45-62, :105-106, :113-114"
+      - "check: extras/fleming2020/twin/parity/net.py:57-76 (replays NEURON's draws)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "identical rasters for 1.5 s with NEURON's draws replayed"}
+    decided: 2026-12-10
+
+  - id: dev.noise_rng_streams
+    item: twin.noise_streams
+    type: deviation
+    value: {twin: "JAX PRNG key per copy: membrane noise fold_in(fold_in(key, tag), ms) with tag 1 (cortex) / 2 (interneurons); SynNoise fold_in(fold_in(key, 3), step)",
+            neuron: "numpy's global RNG (seeded by _boot.py / neuron_net.py) for NoisyCurrentSource; NEURON's normrand for SynNoise",
+            consequence: "a twin seed is not a NEURON seed: single-seed parity replays NEURON's draws (b), multi-seed parity compares statistics (c)"}
+    source: reference-code
+    reason: "We can't reproduce numpy's and NEURON's random streams on a GPU at batch scale, and we don't want to: drawing on the device by absolute time (ms index or step index) makes each copy's noise independent of how the run is cut into chunks and of the batch size. The price is that the same seed number gives different noise in the two simulators, so equivalence has to be statistical."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/_boot.py:22 (numpy.random.seed), extras/fleming2020/twin/neuron_net.py:129, :198"
+      - "replaces: extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/standardmodels/electrodes.py:247 (numpy.random.randn)"
+      - "replaces: extras/fleming2020/.upstream/SynNoise.mod:42 (normrand)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:35, :41-62"
+      - "twin: extras/fleming2020/twin/parity/stats.py:67 (per-seed keys for step (c))"
+      - "check: extras/fleming2020/twin/PARITY.md:29-75 (step (c) pre-registration)"
+    tested_on: {seeds: [], runs: [], tier: c, result: "pending (step (c) running)"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ network wiring and start
+  - id: port.striatal_input
+    item: twin.striatal_trains
+    type: translation
+    value: {source: "Striatal_Spike_Times.npy, read without PyNN (a restricted unpickler that keeps only each Sequence's values)",
+            layout: "str_steps (step index) and str_times (exact ms) per train, padded with -1 / +inf", event_time: "train time + delay"}
+    source: reference-code
+    reason: "The striatal population is a SpikeSourceArray fed from the authors' pickled file. The twin has no PyNN, so it reads the same values with a small unpickler that refuses anything but numpy and PyNN's Sequence. The DBS script reloads only the spikes after the steady state, which is the same train continued, so one full train per neuron covers both scripts."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:156, :164 (load, SpikeSourceArray)"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:162-166 (load, keep spikes after the steady state), :473 (reloaded after the restore)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:108-114 (str_steps, str_times), :118-139 (striatal_trains), :220-224, :234-236 (delivery)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "GPe raster identical for 1.5 s (10,223 spikes)"}
+    decided: 2026-12-10
+
+  - id: port.connectivity
+    item: twin.projections
+    type: translation
+    value: {source: "the 11 nonzero *_Connections.txt files (pre, post, weight, delay)", layout: "per target and receptor, the fan-in lists of every projection onto it, each sorted by presynaptic index",
+            spike_sources: {ctx_int: "middle axon node", ctx_stn: "collateral(0.5)", others: "soma(0.5)"},
+            cortex_to_thalamus: "weight 0 in the scripts: not built (its synapse stays at R = 0)"}
+    source: reference-code
+    reason: "We read the connection files the scripts load through FromFileConnector, so the weights (including the random cortex-interneuron ones drawn with seed 3695 when the files were made) are the files' values. Sorting each fan-in list by presynaptic index gives NEURON's delivery order for spikes that arrive in the same step (port.event_times). The cortex-to-thalamus projection has weight 0, so we leave it out."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:291-302 (the 12 projections and their sources)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:35-48 (PROJECTIONS; :47 cortex-thalamus), :71-87 (fan-in lists), :157-158 (no thalamic AMPA synapse), :191-196 (per target and receptor)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "every population's raster identical for 1.5 s"}
+    decided: 2026-12-10
+
+  - id: port.netcon_thresholds
+    item: twin.spike_detection
+    type: translation
+    value: {soma_mV: 10, cortical_middle_node_mV: -10, cortical_collateral_mV: 10, rule: "a spike when v_n crosses above threshold (flag resets when v falls below)"}
+    source: reference-code
+    reason: "PyNN registers each source with a NetCon at NEURON's default 10 mV threshold, except the authors' overlay sets -10 mV for the cortical middle axon node (gid > 2e6). We check v_n at the start of each step like NEURON's threshold detection."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/simulator.py:205-206 (threshold -10 for gid > 2e6), :384-390 (soma, middle node and collateral gids)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:172-174 (the cortical sources)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:49-51 (THRESHOLD, SOURCES), :210-216 (crossings)"
+      - "check: extras/fleming2020/twin/parity/cells.py:47-50 (spikes_from)"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity.json", "twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "a, b",
+                result: "identical spikes at soma, middle node and collateral in (a) and (b)"}
+    decided: 2026-12-10
+
+  - id: port.initialisation
+    item: twin.initial_state
+    type: translation
+    value: {step1: "every mechanism's INITIAL at v = -65 mV (hoc's v_init; PyNN calls finitialize() with no argument)",
+            step2: "PyNN's initialiser then sets each cell's soma to -68 mV; the cortical axon stays at -65 mV",
+            gates: "Foust gates at steady state for -65; Pospischil m = h = n = 0, p = p_inf; STN/GP at steady state with cai = 5e-6; thalamic h, r, and m_inf / p_inf from the -65 mV table values"}
+    source: reference-code
+    reason: "The scripts pass v_init = -68 to PyNN, but PyNN applies it in an FInitializeHandler after finitialize() has already run every INITIAL block at hoc's default -65 mV. So gates start at their -65 mV values while the somas start at -68 mV. The twin's init reproduces NEURON's dumped initial state exactly. The thalamic m_inf and p_inf aren't states, so the dump doesn't carry them; the twin computes them from the tables at -65 mV, which is what INITIAL's settables(v) leaves."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/simulator.py:121 (FInitializeHandler), :137-144 (memb_init), :243 (h.finitialize() without an argument)"
+      - "replaces: extras/fleming2020/.upstream/Cortical_Basal_Ganglia_Cell_Classes.py:184-186 (memb_init sets only the soma), :217 (default v -68)"
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:146, :159-165 (v_init = -68 on the populations)"
+      - "replaces: extras/fleming2020/.upstream/Thalamic_I_Na_K.mod:66-69, Thalamic_I_T.mod:58-61 (INITIAL settables(v))"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:143-165 (init_state)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cable.py:94-101; cells.py:47-49, :64-69, :109-112, :139-141"
+      - "check: extras/fleming2020/twin/parity/net.py:53, :146-150 (init difference vs NEURON's dump)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "init difference 0 (float64)"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ precision
+  - id: port.float64_reference
+    item: twin.precision_reference
+    type: translation
+    value: {dtype: float64, jax_enable_x64: true, role: "the reference for every parity step"}
+    source: reference-code
+    reason: "NEURON computes in double precision, so the twin's reference mode is float64. Every parity result above is float64."
+    status: testing
+    evidence:
+      - "replaces: NEURON's double-precision arithmetic (no upstream file)"
+      - "twin: extras/fleming2020/twin/README.md:57-58; extras/fleming2020/twin/fleming_twin/batch.py:161 (default dtype)"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity.json", "twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "a, b",
+                result: "(a) PASS, (b) PASS (see port/reference.yaml)"}
+    decided: 2026-12-10
+
+  - id: dev.float32_option
+    item: twin.precision_float32
+    type: deviation
+    value: {dtype: float32, event_times: "still float64", speed: "about 6-9x float64's throughput on the RTX 3070 (float64 rate is 1/64 of float32's there)"}
+    source: reference-code
+    reason: "On a consumer GPU float64 is slow, so float32 is an option for large batches. It knowingly departs from NEURON: rounding shifts some spikes by one step, and in the network those shifts grow into a different (statistically similar, we hope) trajectory. It is judged by the same step (c) rules as float64."
+    status: testing
+    evidence:
+      - "replaces: NEURON's double precision (no upstream file)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:143-165 (state in dtype, times float64); extras/fleming2020/twin/parity/net.py:31"
+      - "check: extras/fleming2020/twin/parity/cells.py (--dtype f32), extras/fleming2020/twin/parity/net.py (--f32)"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity_f32.json", "twin/runs/neuron/b/twin_f32_vs_base.json"], tier: "a, b",
+                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) pending"}
+    decided: 2026-12-10
+
+  - id: port.float32_safe_arithmetic
+    item: twin.precision_hygiene
+    type: translation
+    value: {constants: "Python floats, never NumPy float64 scalars, so float32 arrays aren't promoted", cnexp: "-expm1(-dt/tau) instead of 1 - exp(-dt/tau)"}
+    source: reference-code
+    reason: "Two habits that keep float32 honest without changing float64: a NumPy float64 scalar in the step silently promoted the whole float32 state twice, so module constants are Python floats and a test checks every state leaf keeps its dtype; and 1 - exp(-dt/tau) loses most of its digits in float32 for slow gates (tau up to 1500 ms), while -expm1 gives NEURON's number in float64 to rounding and stays accurate in float32."
+    status: testing
+    evidence:
+      - "replaces: the cnexp update NEURON generates from each DERIVATIVE block (e.g. extras/fleming2020/.upstream/Cortical_Axon_I_Kd.mod:69, slow h with tau 1500 ms)"
+      - "twin: extras/fleming2020/twin/fleming_twin/mech.py:63-72 (cnexp, cnexp_ab), :141-142 (Python floats)"
+      - "twin: extras/fleming2020/twin/fleming_twin/cells.py:101-105; kernels.py:109, :130"
+      - "check: extras/fleming2020/twin/tests/test_twin.py:53-65 (float32 step keeps float32)"
+    tested_on: {seeds: [], runs: ["twin/runs/cells_parity.json"], tier: "a, unit", result: "float64 cell parity unchanged by -expm1 (<= 7.9e-7 mV); dtype test passes"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ layout only (no numeric effect)
+  - id: port.layout_packed_carry
+    item: twin.scan_carry
+    type: translation
+    value: {what: "small per-cell state arrays stacked by (shape, dtype) in the lax.scan carry; big ones (spike history, cable rows) passed through", switch: "batch.PACK"}
+    source: reference-code
+    reason: "Layout only, no numeric effect: fewer buffers to copy each step. A test runs the same copies packed and unpacked and gets bit-identical state, LFP and spike counts."
+    status: testing
+    evidence:
+      - "replaces: nothing in NEURON (a JAX memory layout)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:65-90 (_pack), :120-126"
+      - "check: extras/fleming2020/twin/tests/test_twin.py:34-50"
+    tested_on: {seeds: [0, 1], runs: [], tier: unit, result: "bit-identical with PACK on and off (5600 steps, crossing SynNoise onset)"}
+    decided: 2026-12-10
+
+  - id: port.layout_chunked_runner
+    item: twin.chunks
+    type: translation
+    value: {chunk_steps: 2000, noise: "drawn by absolute ms / step index, so chunk boundaries don't matter"}
+    source: reference-code
+    reason: "Layout only, no numeric effect: a run advances in compiled chunks (20 ms by default, the controller period). Because noise is indexed by absolute time, cutting the same run differently gives the same run; a test checks that bit for bit."
+    status: testing
+    evidence:
+      - "replaces: nothing in NEURON (the script's run_until loop is the closest analogue: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:479)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:33, :93-136 (make_chunk), :191-220 (run, advance_to)"
+      - "check: extras/fleming2020/twin/tests/test_twin.py:34-50 (chunk plans 2000/2000/1600 vs 1500/3000/1100)"
+    tested_on: {seeds: [0, 1], runs: [], tier: unit, result: "bit-identical across chunk plans"}
+    decided: 2026-12-10
+
+  - id: port.layout_buffer_donation
+    item: twin.donation
+    type: translation
+    value: {what: "each chunk donates its input state buffers (donate_argnums=(0,)); a Twin copies its starting state into its own buffers"}
+    source: reference-code
+    reason: "Layout only, no numeric effect: donation lets XLA reuse the state's memory in place, which matters at 256 copies on an 8 GB card. The copy at construction keeps a donated buffer from being one the caller still holds."
+    status: proposed
+    evidence:
+      - "replaces: nothing in NEURON"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:136, :170"
+    tested_on: {seeds: [], runs: [], tier: none, result: "no test targets donation itself (the chunking test runs with it on)"}
+    decided: 2026-12-10
+
+  - id: port.layout_steady_state_copies
+    item: twin.copies
+    type: translation
+    value: {what: "batch.copies clones chosen copies of a running twin (e.g. one steady state into several seeds) with new noise keys"}
+    source: reference-code
+    reason: "Layout only, no numeric effect on any one copy: a cloned copy continues from exactly the source copy's state. It lets one steady state run once and serve many seeds, which is how step (c) is designed (see dev.own_steady_states)."
+    status: proposed
+    evidence:
+      - "replaces: NEURON's SaveState write / restore of steady_state.bin (extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/simulator.py:285-301, :303-316)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:139-155 (take_copies), :241-245 (copies)"
+      - "twin: extras/fleming2020/twin/parity/stats.py:59-69 (copies per seed)"
+    tested_on: {seeds: [], runs: [], tier: none, result: "no test yet checks that a cloned copy matches its source step for step"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ step (c) design
+  - id: dev.own_steady_states
+    item: twin.steady_states
+    type: deviation
+    value: {twin: "its own 6 s steady states from t = 0 with keys 1000-1004, then seeds s = 0..15 continue from ss(s mod 5) with new keys",
+            neuron: "seeds continue from the saved steady states ss0..ss4 (steady_state.bin, 6 s each) with numpy seeded with s",
+            check: "twin-only: the same statistics from 16 independent steady states (--indep, keys 2000+s)"}
+    source: reference-code
+    reason: "The twin can't load NEURON's SaveState files, and doesn't need to: step (c) compares statistics, not trajectories. So each simulator makes its own five steady states and shares them across seeds the same way. The twin-only check with 16 independent steady states tests whether sharing changes the statistics."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:369 (run_to_steady_state), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:469 (run_from_steady_state)"
+      - "replaces: extras/fleming2020/twin/parity/neuron_c_lane.sh:10-17 (NEURON seeds from steady-state-ss(s mod 5))"
+      - "twin: extras/fleming2020/twin/parity/stats.py:53-71 (steady states for keys 1000-1004, then copies)"
+      - "check: extras/fleming2020/twin/PARITY.md:31-43, :73-75"
+    tested_on: {seeds: [], runs: [], tier: c, result: "pending (step (c) running)"}
+    decided: 2026-12-10
+
+  # ------------------------------------------------------------------ dropped or simplified
+  - id: port.no_pynn_layer
+    item: twin.no_pynn
+    type: translation
+    value: {dropped: "PyNN populations, projections, recorders, current sources, write_data files", kept: "what PyNN does to the dynamics: initialisation, thresholds, noise playback, connection files"}
+    source: reference-code
+    reason: "PyNN is a builder around NEURON. The twin builds the same network directly from the authors' files, and the PyNN behaviours that change the numbers are reproduced in the entries above (port.initialisation, port.netcon_thresholds, port.noise_injection, port.connectivity)."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Updated_PyNN_Files/ (the authors' PyNN overlay) and the scripts' Population/Projection calls"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:71-115 (load), :143-165 (init_state)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "identical rasters for 1.5 s"}
+    decided: 2026-12-10
+
+  - id: dev.outputs_subset
+    item: twin.recording
+    type: deviation
+    value: {records: "spikes (all sources), population counts per 0.5 ms bin, the 2 kHz LFP, and optional probes of the first cells' somas (and collateral)",
+            not_recorded: "AIS / middle-node / myelin voltages, i_membrane_, xtra's er, per-population .mat files"}
+    source: reference-code
+    reason: "Recording everything at B copies would cost more memory than the simulation. We keep what the parity checks and the closed loop read. xtra's er (an AFTER SOLVE output) and cvode.use_fast_imem only produce outputs; neither feeds back into the dynamics, so dropping them changes no trajectory."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:322-331 (recorders), :145 (use_fast_imem), :544 (write_data)"
+      - "replaces: extras/fleming2020/.upstream/xtra.mod:38-40 (er AFTER SOLVE)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:268-273 (outputs per step), batch.py:127-134"
+    tested_on: {seeds: [], runs: [], tier: none, result: "not a numeric choice; listed so nobody expects those signals"}
+    decided: 2026-12-10
+
+  - id: port.thalamus_never_spikes
+    item: twin.thalamic_output
+    type: translation
+    value: {thalamic_spikes: 0, why: "thalamic action potentials peak near -4 mV, below the 10 mV NetCon threshold"}
+    source: reference-code
+    reason: "In the authors' network as published, thalamic cells never cross the default 10 mV threshold, so the thalamus-to-cortex projection never fires. This is the NEURON model's behaviour, not a twin choice; we record it so that nobody 'fixes' the twin's threshold."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:301 (thalamic soma(0.5) as the source, default threshold)"
+      - "twin: extras/fleming2020/twin/fleming_twin/network.py:49-50 (thal: 10.0)"
+      - "check: extras/fleming2020/twin/PARITY.md:115-116"
+    tested_on: {seeds: [0], runs: ["twin/runs/cells_parity.json", "twin/runs/neuron/b/twin_vs_base_exact.json"], tier: "a, b", result: "0 thalamic spikes in all 5 thalamic cases and in 1.5 s of network, in both simulators"}
+    decided: 2026-12-10
+
+  - id: port.synapse_collision_block
+    item: twin.synapse_dbs_block
+    type: translation
+    value: {dropped: "the Destexhe synapses' ncType / collisionBlock branch (DBS events blocking other events for 4 ms)", why: "no NetCon in the network sets ncType = 1, so collisionBlock stays 0 and every spike is accepted"}
+    source: reference-code
+    reason: "The mod files carry an unused branch for synaptic DBS events. None of the network's NetCons is of that type (we read PyNN's NetCons as leaving the extra weight fields at 0), so the branch never runs and we leave it out. We haven't checked the NetCon weight vectors directly; step (b)'s identical rasters are consistent with the branch never firing."
+    status: testing
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/Destexhe_Static_AMPA_Synapse.mod:78, :147-161, :186-188 (blockTime, ncType == 1, collisionBlock)"
+      - "twin: extras/fleming2020/twin/fleming_twin/synapse.py:54-77 (deliver accepts every spike)"
+    tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "identical rasters for 1.5 s (indirect)"}
+    decided: 2026-12-10
+
+  - id: dev.cortical_drive_constant
+    item: twin.cortical_modulation
+    type: deviation
+    value: {twin: "one constant cortical bias per copy (default 0.245 nA), set when the Twin is built",
+            script_default: "the DBS script also injects a StepCurrentSource of 0.02 * burst_level_1.txt at burst_times_1.txt (bursts from 6100 ms)",
+            parity_runs: "the NEURON step (c) runs hold the drive constant (runner's 'constant' beta drive: an all-zero modulation file), as the twin does"}
+    source: reference-code
+    reason: "We haven't ported the beta-burst modulation current or the drive-level changes that stepper.py can make at a controller call. The twin's cortical drive is a per-copy constant. The NEURON runs we compare against use the runner's constant drive, so parity isn't affected, but the twin can't yet run the authors' burst-modulated scenarios or our scenario-2 drive levels as a schedule."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:182-188 (burst files, StepCurrentSource on the cortex)"
+      - "replaces: extras/fleming2020/runner.py:324-328 (_write_constant_drive), extras/fleming2020/twin/neuron_net.py:195 (the step (c) NEURON runs use it)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:171 (bias per copy), extras/fleming2020/twin/fleming_twin/network.py:251 (ctx_bias)"
+    tested_on: {seeds: [], runs: [], tier: none, result: "not ported; parity runs avoid it by design"}
+    decided: 2026-12-10
+
+  - id: dev.no_pulse_schedule_or_fd_protocol
+    item: twin.patch_features
+    type: deviation
+    value: {not_ported: ["patch 0002's pulse schedules (FLEMING_PULSE_SCHEDULE) and recording interval", "patch 0003's file-descriptor stepping protocol and bounded-memory vectors"],
+            instead: "batch.ClosedLoop, an in-process loop with one call per 20 ms; bounded memory isn't needed (the twin builds each segment on the fly)"}
+    source: reference-code
+    reason: "Our patches add protocols to the NEURON scripts for the DLEP panel and the plant. The twin replaces the stepping protocol with a Python object and has no pulse-schedule mode, so the DLEP panel can't run on it yet."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/patches/0002-pulse-schedule.patch, extras/fleming2020/patches/0003-external-stepping.patch"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:279-361 (ClosedLoop)"
+    tested_on: {seeds: [], runs: [], tier: none, result: "feature gap"}
+    decided: 2026-12-10
+
+  - id: dev.closed_loop_observations
+    item: twin.closed_loop_outputs
+    type: deviation
+    value: {rates: "exact NetCon crossings per population since the last call (stepper.py counts -20 mV crossings of 2 kHz soma samples)",
+            amplitude_clip: "ClosedLoop clips negative amplitudes to 0 only; the 0-3 mA range is the controller's job, as in the script",
+            lfp: "the plain 2 kHz samples since the last call, PyNN's padding copies removed"}
+    source: reference-code
+    reason: "These differ from our NEURON-side stepper.py, not from the authors' model: the twin counts spikes exactly because it has them, and returns the LFP on a plain time base. A plant that compares rates across the two must know the counting rule differs."
+    status: proposed
+    evidence:
+      - "replaces: extras/fleming2020/stepper.py (our NEURON-side external controller, patch 0003)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:288-292 (obs and the rate note), :306-321 (_obs), :334 (clip at 0)"
+    tested_on: {seeds: [], runs: [], tier: none, result: "not compared"}
+    decided: 2026-12-10
+questions: []

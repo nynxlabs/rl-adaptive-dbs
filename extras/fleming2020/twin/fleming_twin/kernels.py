@@ -8,7 +8,7 @@ part of a step for a block of lanes: the Foust currents, the forward sweep, the 
 the gate updates, row by row. The soma row's Pospischil current and gates (one row) stay in XLA.
 
 The arithmetic is the same as ``cable.step`` (same tables, same formulas), so float64 results agree
-with it to rounding; ``tests/test_kernels.py`` checks that.
+with it to rounding; ``tests/test_twin.py`` (Pallas vs XLA, GPU only) checks that.
 """
 from __future__ import annotations
 

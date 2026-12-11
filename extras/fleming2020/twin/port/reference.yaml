@@ -1,0 +1,104 @@
+# What the JAX twin is checked against, and how far it has been checked.
+#
+# The reference is the authors' NEURON model as we run it in extras/fleming2020 (pinned commit, our
+# three patches, the authors' PyNN overlay, NEURON 7.8.2). The twin's choices are in ledger.yaml next
+# to this file; the parity design and full result tables are in twin/PARITY.md. Paths are relative
+# to the repo root unless a command says otherwise. Results come from twin/runs/, which is
+# gitignored (local run artifacts), so the numbers are copied here.
+reference:
+  upstream:
+    repository: https://github.com/John-E-Fleming/Parkinsons_Cortical_Basal_Ganglia_Network_Model
+    commit: ab1d9da88ce88516f57148e9957ff7a6ceb09801
+    commit_note: "main, 2024-07-09, 'Update readme.md'"
+    license: "GPL-3.0 (LICENSE byte-identical to gnu.org's gpl-3.0.txt, checked by fetch.py)"
+    fetched_by: "extras/fleming2020/fetch.py:26-27 (URL and pin), run from extras/fleming2020/install.sh:15"
+    location: "extras/fleming2020/.upstream/ (gitignored; never committed)"
+    line_numbers: "ledger.yaml cites upstream lines in this checkout, i.e. after patches 0001-0003. The patches touch only the two run scripts; .mod files, cell classes and the PyNN overlay are as pinned."
+  patches:
+    - file: extras/fleming2020/patches/0001-runnable-dbs-off.patch
+      does: "Makes the DBS script runnable by a normal user and lets us pick its settings: output folder, Constant controller at a chosen amplitude instead of the hard-coded PI, run length, beta-burst modulation files, and allow_pickle for the striatal spike file. Defaults unchanged."
+    - file: extras/fleming2020/patches/0002-pulse-schedule.patch
+      does: "Adds an LFP recording-interval setting and a pulse-schedule mode (a JSON list of pulses replaces the controller's 130 Hz train, with the script's GPe copy). Defaults unchanged."
+    - file: extras/fleming2020/patches/0003-external-stepping.patch
+      does: "Adds external stepping (the controller becomes stepper.py, talking over two file descriptors at each 20 ms call) and a bounded-memory mode (sliding 40 ms DBS windows, recordings cleared each call). Both off unless their environment variables are set."
+  simulator:
+    neuron: "7.8.2 (extras/fleming2020/uv.lock:55-56; extras/fleming2020/pyproject.toml:17)"
+    python: "3.8.20 (uv-managed)"
+    pynn: "0.9.4 (extras/fleming2020/uv.lock:104-105), with the authors' Updated_PyNN_Files copied over it (extras/fleming2020/install.sh:23-25)"
+    numpy_scipy: "1.17.5 / 1.4.1 (extras/fleming2020/uv.lock:73-74, :176-177)"
+    mechanisms: "compiled with plain nrnivmodl, no extra flags: first PyNN's own nmodl folder, then the model's .mod files in .upstream (extras/fleming2020/install.sh:29-30). nocmodl compiled FARADAY = 96485.3 into pSTN/pGPeA (hoc's h.FARADAY is 96485.309); the twin uses the compiled value (ledger port.faraday_as_compiled)."
+    settings: "fixed step dt = 0.01 ms, CVode off, secondorder 0 (NEURON's default), celsius 6.3 (NEURON's default; unchanged by the scripts and PyNN), finitialize() at hoc's v_init -65 mV then PyNN sets somas to -68 mV"
+  noise_seeding: "numpy's global RNG seeded per run (extras/fleming2020/_boot.py:22, extras/fleming2020/twin/neuron_net.py:129, :198); SynNoise uses NEURON's normrand"
+  cortical_drive: "constant: the parity runs use the runner's all-zero modulation file (extras/fleming2020/runner.py:324-328), not the script's default burst_times_1/burst_level_1 (ledger dev.cortical_drive_constant)"
+
+twin:
+  code: "extras/fleming2020/twin/fleming_twin/ (network.py, cable.py, cells.py, mech.py, synapse.py, dbs.py, batch.py, kernels.py)"
+  commits: "f4e9bec, b666fd1, c5156af, 263976c on feature/fleming-jax-twin (2026-12-10)"
+  python: "3.12 (extras/fleming2020/twin/pyproject.toml:10)"
+  jax: "jax 0.12.1, jaxlib 0.12.1, jax-cuda12-plugin 0.12.1, jax-cuda12-pjrt 0.12.1 (extras/fleming2020/twin/uv.lock:24-25, :83-84, :55-56, :46-47)"
+  numpy_scipy: "2.5.5 / 1.18.1 (extras/fleming2020/twin/uv.lock:115-116, :348-349)"
+  settings: "jax_enable_x64 on; float64 is the reference dtype, float32 an option (event times stay float64 in both)"
+
+hardware:
+  gpu: "NVIDIA GeForce RTX 3070, 8 GB (its float64 rate is 1/64 of its float32 rate)"
+  cpu: "AMD Ryzen 9 5900XT 16-core (32 threads)"
+  os: "WSL2 on Windows 10"
+  note: "NEURON runs and the twin's CPU runs share this machine with other jobs; times are indicative, not benchmarks on an idle box."
+
+# Parity tiers, in order. Commands run from extras/fleming2020/.
+tiers:
+  - id: a_cells
+    name: "(a) each cell alone vs NEURON"
+    what: "every cell type built with the authors' classes, driven by current clamps, synaptic events and DBS (cortical collateral at 1 and 2.5 mA, near and far from the electrode; 100 nA GPe pulses); 25 cases"
+    tolerance: "max |dv| <= 1e-3 mV over the whole trace, and identical spike times (same count, within dt/2)"
+    command:
+      neuron: ".venv/bin/python -I twin/neuron_ref.py cells --out twin/runs/cells"
+      twin: "twin/.venv/bin/python twin/parity/cells.py twin/runs/cells [--dtype f32] [--json twin/runs/cells_parity.json]"
+    result:
+      float64: "PASS. 25 cases, every max |dv| <= 7.9e-7 mV (cortical_dbs_1mA; the smallest 1.3e-12), every spike identical. Bound beaten by more than three orders of magnitude."
+      float32: "spike counts identical in all 25 cases; spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step); max |dv| 1.2e-4 to 17.6 mV (the largest is gpe_bias, whose single spike moved one step). Not judged against the float64 bound."
+    status: pass
+    artifacts: ["twin/runs/cells_parity.json", "twin/runs/cells_parity_f32.json"]
+    pointers: ["extras/fleming2020/twin/PARITY.md:8-14 (design)", "extras/fleming2020/twin/PARITY.md:79-116 (results table, what it pinned)"]
+
+  - id: b_network_seed0
+    name: "(b) whole network, same seed, vs NEURON"
+    what: "the steady-state script from t = 0 for 1.5 s, seed 0, no DBS; the twin starts from NEURON's dumped initial state and replays NEURON's recorded noise draws"
+    tolerance: "divergence time t_div (first spike with no partner within 0.05 ms, same population and neuron) no earlier than NEURON vs NEURON with cortical neuron 0's soma shifted by 1e-6 mV; also reported against the 1e-10 mV floor"
+    command:
+      neuron: ".venv/bin/python -I twin/neuron_net.py net --out <dir>/b/base --seed 0 --tstop 1500 (and --perturb-mv 1e-10 / 1e-6 for the floors)"
+      twin: "twin/.venv/bin/python twin/parity/net.py <dir>/b/base/net.npz --floor <dir>/b/pert1e-10/net.npz --pallas [--f32] [--json out]"
+    result:
+      float64_pallas: "PASS. No divergence in 1.5 s. 43,697 identical spikes (every population, counting the cortical middle-node and collateral sources; thalamus 0 in both). Max |dv| 3.5e-6 mV (GPe), every other population <= 6e-7 mV (five probed cells each). LFP within 7.4e-10 relative. Initial-state difference 0."
+      floors: "NEURON vs NEURON + 1e-10 mV: no divergence in 1.5 s, identical. NEURON vs NEURON + 1e-6 mV: no divergence in 1.5 s, identical. Neither floor diverges; the float64 twin sits inside both."
+      history: "before the exact event times (commit 263976c) the twin diverged at 35.2 ms, interneuron 57: a pulse end and a spike arriving in the same step went in the wrong order"
+      float32: "diverges at 60.83 ms (ctx_soma 9); before that max |dv| 1e-4 to 0.31 mV, LFP within 0.75 % relative; over the whole 1.5 s, spike counts within 2.5 % per population"
+      caveat: "both sides' LFP use the twin's electrode weights here (parity/net.py:167), so the weights themselves aren't compared; (b) has no DBS"
+    status: pass
+    artifacts: ["twin/runs/neuron/b/twin_vs_base_exact.json", "twin/runs/neuron/b/twin_vs_base.json", "twin/runs/neuron/b/twin_f32_vs_base.json"]
+    pointers: ["extras/fleming2020/twin/PARITY.md:16-27 (design)", "extras/fleming2020/twin/PARITY.md:118-136 (results)"]
+
+  - id: c_statistics
+    name: "(c) statistics over 16 seeds, twin vs NEURON"
+    what: "per seed, an open-loop run (Constant 2.5 mA) and a closed-loop run (the script's PI), 3.52 s after a 6 s steady state, DBS from the first controller call at 2.02 s; seeds share 5 steady states (s mod 5); windows OFF [0.9, 1.9) s, OL and CL [2.42, 3.42) s"
+    tolerance: "pre-registered in twin/PARITY.md before any (c) data: per metric, the Welch 90 % confidence interval of mean(twin) - mean(NEURON) must sit inside +-delta. Rates: max(10 % of NEURON's mean, 1 spike/s). Beta B and B_ctrl: max(15 % of NEURON's mean for that condition, 5 % of NEURON's OFF mean). Mean amplitude A: max(15 %, 0.1 mA). Mean squared amplitude P: 25 %. Interval containing 0 but crossing delta = inconclusive; excluding 0 and crossing = fail."
+    command:
+      neuron: "bash twin/parity/neuron_c_lane.sh <out-root> (each run: .venv/bin/python -I twin/neuron_net.py dbs --out ... --seed s --ss steady-state-ss<s mod 5>/steady_state.bin --controller constant:2.5|pi --runtime-ms 3520)"
+      twin: "twin/.venv/bin/python twin/parity/stats.py twin --out <dir> --dtype f64 --seeds 16 --indep"
+      compare: "twin/.venv/bin/python twin/parity/stats.py compare --twin <dir> --neuron <dir> --json <out>"
+    result: "pending (running)"
+    status: pending
+    pointers: ["extras/fleming2020/twin/PARITY.md:29-75 (pre-registration)"]
+
+  - id: speed
+    name: "throughput table"
+    what: "simulated seconds per wall second, all copies together, and peak memory, per copy count and precision; one 20 ms chunk to compile, then the median of timed chunks"
+    command: "twin/.venv/bin/python twin/parity/speed.py --out twin/runs/speed.json --copies 1 16 64 256 [--cpu]"
+    result:
+      gpu_float64: {B1: 0.009, B16: 0.12, B64: 0.21, B256: 0.30, note: "8.5 ms wall per step at 256 copies; peak 1.12 GB"}
+      gpu_float32: {B1: 0.078, B64: 1.55, B256: 1.97, note: "peak 0.52 GB"}
+      cpu_jax_backend: {float64: {B1: "17.9 sim ms/s", B12: "12.9 sim ms/s"}, float32: {B1: "26.0 sim ms/s", B12: "20.2 sim ms/s"},
+                        source: "twin/runs/speed_cpu.json"}
+      units: "simulated s per wall s, total over copies, unless marked sim ms/s"
+    status: pending
+    note: "partial; the final table is pending. twin/README.md:72-74 points to a PARITY.md § Speed that doesn't exist yet."

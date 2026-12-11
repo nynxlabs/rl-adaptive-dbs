@@ -109,6 +109,11 @@ Every case is inside it by four orders of magnitude or more; every spike matches
 | thalamic_steps | 1.3e-10 | soma 0/0 |
 | thalamic_syn | 5.4e-10 | soma 0/0 |
 
+float32 (`--dtype f32`, event times still float64): every spike count is identical and every spike
+time is within one 0.01 ms step (7 of 25 cases shift a spike by one step); max |dv| runs from 1.2e-4
+to 17.6 mV, the large values being one-step spike shifts (gpe_bias: its single spike). It doesn't
+meet the 1e-3 mV bound, which was set for float64.
+
 What the checks pinned (each a hypothesis the traces decided): the DBS vectors are read at
 t_n + dt/2 as the mean of the samples at t_n and t_{n+1}; the synapses' `release()` runs in the
 state update at t_{n+1}; NET_RECEIVE sees the event's own time; pSTN/pGPeA were compiled with
