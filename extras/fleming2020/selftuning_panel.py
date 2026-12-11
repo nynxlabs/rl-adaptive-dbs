@@ -49,16 +49,17 @@ def plant_factory_for(seed: int, settings: dict | None = None):
     return factory
 
 
-def table2(config: dict, seed: int) -> dict:
+def table2(config: dict, seed: int, fresh: bool = False) -> dict:
     """Run (or reuse) every scenario x controller of the config through the core runner; return
-    the table2 series it builds (MSE % of DBS off, power in uW, per scenario)."""
+    the table2 series it builds (MSE % of DBS off, power in uW, per scenario). A stopped run
+    resumes from its newest checkpoint unless ``fresh``."""
     config = dict(config or {})
     plant_settings = config.pop("plant", None)
     # The core runner calls plant_factory(drive_schedule) once per run, where drive_schedule is a
     # tuple of (t_start_s, "high"|"low") from DBS onset.
     from adapters.scenarios.fleming2020_selftuning import run_table2
 
-    return run_table2(config, int(seed), plant_factory=plant_factory_for(seed, plant_settings))
+    return run_table2(config, int(seed), plant_factory=plant_factory_for(seed, plant_settings), fresh=fresh)
 
 
 def _panel_config(panel_yaml: Path, name: str) -> dict:
@@ -81,13 +82,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default="paper_only")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--only", required=True, metavar="SCENARIO:CONTROLLER", help='e.g. s1:self_tuning')
+    ap.add_argument("--fresh", action="store_true",
+                    help="start over: delete the run's checkpoints and progress file (default: resume from the newest checkpoint)")
     args = ap.parse_args(argv)
     sid, _, label = args.only.partition(":")
     config = _panel_config(args.panel, args.config)
     if label not in (config.get("controllers") or {}).get(sid, []):
         raise SystemExit(f"{args.only} is not a run of config {args.config!r}")
     config.update(scenarios=[sid], controllers={sid: [label]}, dbs_off_from={})
-    table2(config, args.seed)
+    table2(config, args.seed, fresh=args.fresh)
     return 0
 
 

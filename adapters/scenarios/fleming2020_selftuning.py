@@ -28,13 +28,13 @@ import json
 import math
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 
-from adapters.interface import Plant, StimCommand, whole_steps
+from adapters.interface import Observation, Plant, SignalSpec, StimCommand, whole_steps
 from adapters.pairing import Adapter, controller_seed
 from controllers.parkinsons.baselines.self_tuning import (
     SelfTuningController,
@@ -388,6 +388,7 @@ def run_scenario(
     meta: Mapping[str, Any] | None = None,
     progress: Callable[[int, int, dict], None] | None = None,
     load_only: bool = False,
+    checkpoints: Any = None,
 ) -> ScenarioResult | None:
     """Run `controller` through `scenario` on a plant from `plant_factory(scenario.drive)`.
 
@@ -409,6 +410,14 @@ def run_scenario(
       refused when the plant declares an `identity` (what its runs depend on) that differs from
       the saved one.
     - `load_only`: never start a run; return the checked saved run, or None if there is none.
+    - `checkpoints`: a `pawtrace.checkpoint.Checkpoints` store, or None. When the plant and the
+      controller can be checkpointed (`save_checkpoint` / `load_checkpoint`), the run saves its
+      state to lane `<run_id>` as its policy says (default every 10 min of wall time) and, if a
+      checkpoint with the same settings, seed and plant identity is there, resumes from it
+      instead of starting over (`restart`, or a fresh store, deletes it first). A resumed plant
+      re-simulates the period that ended at the checkpoint, which must match the saved one
+      exactly. The finished run lists where it resumed in `meta["checkpoints"]`; its checkpoints
+      are deleted.
     """
     if load_only and out_dir is None:
         raise ValueError("load_only needs out_dir")
@@ -429,13 +438,14 @@ def run_scenario(
                 "to_uV": scale, "duration_s": duration, "control_period_s": period}
     desc = _describe(controller)
     rid = run_id or f"{scenario.id}-{desc.get('label') or type(controller).__name__}-s{seed}"
+    want = fingerprint(scenario, seed, desc, settings)
+    restart = restart or bool(getattr(checkpoints, "fresh", False))
 
     done = prog = None
     if out_dir is not None:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         done, prog = out / f"{rid}.json", out / f"{rid}.jsonl"
-        want = fingerprint(scenario, seed, desc, settings)
         if done.exists():
             old = load_result(done)
             if old.fingerprint() != want:
@@ -449,14 +459,6 @@ def run_scenario(
                 return old
         if load_only:
             return None
-        if prog.exists() and not (done.exists() and not reuse):
-            if not restart:
-                raise RuntimeError(f"{prog} exists without a finished run (crashed, killed or still "
-                                   f"running); pass restart=True to move it aside and start over")
-            i = 0
-            while prog.with_name(f"{prog.name}.stale-{i}").exists():
-                i += 1
-            os.replace(prog, prog.with_name(f"{prog.name}.stale-{i}"))
 
     plant = plant_factory(scenario.drive)
     adapter = Adapter(controller, plant, signal_map=signal_map)  # refuses a mismatched pair
@@ -466,17 +468,53 @@ def run_scenario(
     result = ScenarioResult(run_id=rid, scenario=scenario, seed=seed, controller=desc,
                             settings=settings, plant=_plant_info(plant), meta=dict(meta or {}))
 
+    lane = ck = pend = None
+    if checkpoints is not None and _checkpointable(plant) and _checkpointable(controller):
+        from pawtrace.checkpoint import KeyMismatch
+
+        lane = checkpoints.lane(rid, key={"run_id": rid, "fingerprint": want, "plant": result.plant})
+        if restart:
+            lane.clear()
+        try:
+            ck = lane.latest()
+        except KeyMismatch as e:
+            lane.close()
+            raise RuntimeError(f"{e}\n(run_scenario: restart=True starts {rid} over)") from None
+    if prog is not None and prog.exists() and not (done.exists() and not reuse) and ck is None:
+        if not restart:
+            raise RuntimeError(f"{prog} exists without a finished run (crashed, killed or still "
+                               f"running) and no checkpoint to resume from; pass restart=True to move "
+                               f"it aside and start over")
+        i = 0
+        while prog.with_name(f"{prog.name}.stale-{i}").exists():
+            i += 1
+        os.replace(prog, prog.with_name(f"{prog.name}.stale-{i}"))
+
     fh = None
-    if prog is not None:
-        fh = prog.open("w")
-        fh.write(json.dumps({**_header(result), "kind": "header"}) + "\n")
-        fh.flush()
+    resumed = []
+    k0 = 0
     try:
-        obs = plant.reset(seed)
-        controller.reset(controller_seed(seed))
-        beta = obs.latest(beta_name)
-        mu = 0.0
-        for k in range(n):
+        if ck is not None:
+            obs, beta, mu, k0 = _resume(ck, result, plant, controller)
+            lane.resumed(ck)
+            resumed.append(ck.summary())
+        if prog is not None:
+            fh = prog.open("w")
+            fh.write(json.dumps({**_header(result), "kind": "header"}) + "\n")
+            for j in range(k0):   # a resumed run: the steps before the checkpoint, as they were logged
+                fh.write(json.dumps({"kind": "step", "k": j, "row": {c: result.steps[c][j] for c in COLUMNS}}) + "\n")
+            fh.flush()
+        if ck is None:
+            obs = plant.reset(seed)
+            controller.reset(controller_seed(seed))
+            beta = obs.latest(beta_name)
+            mu = 0.0
+        for k in range(k0, n):
+            if lane is not None and k < n - 1 and lane.due(k):
+                pend = lane.begin(k)
+                arm = getattr(plant, "checkpoint_next_step", None)
+                if callable(arm):
+                    arm(pend.path / "plant")
             t = k * period
             cmd = controller.act(adapter.to_controller(obs))
             if not isinstance(cmd, StimCommand):
@@ -514,19 +552,88 @@ def run_scenario(
             if fh is not None:
                 fh.write(json.dumps({"kind": "step", "k": k, "row": row}) + "\n")
                 fh.flush()
+            if pend is not None:
+                _save(pend, k, t_end, result, plant, controller, obs, beta, mu)
+                pend = None
             if progress is not None:
                 progress(k, n, row)
         result.complete = True
+        if lane is not None:
+            result.meta["checkpoints"] = {"resumed_from": resumed, "saved": len(lane.saved)}
         end = getattr(controller, "end", None)
         if callable(end):
             end(adapter.to_controller(obs))
+    except BaseException:
+        if pend is not None:
+            pend.abort()
+        if lane is not None:
+            lane.close()
+        raise
     finally:
         if fh is not None:
             fh.close()
+        close = getattr(plant, "close", None)
+        if callable(close):
+            close()
     if done is not None:
         result.save(done)
         prog.unlink(missing_ok=True)  # the finished file holds every step
+    if lane is not None:
+        lane.finish()   # the finished run holds every step: its checkpoints have done their job
     return result
+
+
+# ---------------------------------------------------------------- checkpoints
+
+CHECKPOINT_FORMAT = "fleming2020selftuning-checkpoint/1"
+
+
+def _checkpointable(obj: Any) -> bool:
+    return callable(getattr(obj, "save_checkpoint", None)) and callable(getattr(obj, "load_checkpoint", None))
+
+
+def _save(pend: Any, k: int, t_end: float, result: ScenarioResult, plant: Any, controller: Any,
+          obs: Observation, beta: Any, mu: float) -> None:
+    """Write the run's state after step `k` into a pending checkpoint and commit it: the plant's
+    and the controller's own state, the last observation, and every logged row."""
+    (pend.path / "plant").mkdir(exist_ok=True)
+    (pend.path / "controller").mkdir(exist_ok=True)
+    pst = plant.save_checkpoint(pend.path / "plant")
+    cst = controller.save_checkpoint(pend.path / "controller")
+    names = sorted(obs.values)
+    np.savez(pend.path / "obs.npz", **{f"v{i}": np.asarray(obs.values[nm]) for i, nm in enumerate(names)})
+    state = {"format": CHECKPOINT_FORMAT, "run_id": result.run_id, "k": k, "beta": _f(beta), "mu": mu,
+             "obs": {"t_start_s": obs.t_start_s, "t_end_s": obs.t_end_s, "names": names,
+                     "specs": {nm: asdict(obs.specs[nm]) for nm in names}},
+             "plant": _clean(pst), "controller": _clean(cst), "steps": result.steps}
+    (pend.path / "scenario.json").write_text(json.dumps(state, allow_nan=False))
+    pend.commit(meta={"t_end_s": t_end})
+
+
+def _resume(ck: Any, result: ScenarioResult, plant: Any, controller: Any) -> tuple:
+    """Load a checkpoint written by `_save`: returns (obs, beta, mu, next step)."""
+    st = ck.read_json("scenario.json")
+    if st.get("format") != CHECKPOINT_FORMAT or st.get("run_id") != result.run_id:
+        raise RuntimeError(f"{ck.path}: not a checkpoint of run {result.run_id}")
+    k = int(st["k"])
+    if any(len(st["steps"][c]) != k + 1 for c in COLUMNS):
+        raise RuntimeError(f"{ck.path}: the logged steps don't end at step {k}")
+    for c in COLUMNS:
+        result.steps[c] = list(st["steps"][c])
+    z = np.load(ck.path / "obs.npz", allow_pickle=False)
+    o = st["obs"]
+    obs = Observation(o["t_start_s"], o["t_end_s"], {nm: z[f"v{i}"] for i, nm in enumerate(o["names"])},
+                      {nm: SignalSpec(**o["specs"][nm]) for nm in o["names"]})
+    controller.load_checkpoint(ck.path / "controller", st["controller"])
+    again = plant.load_checkpoint(ck.path / "plant", st["plant"])
+    if isinstance(again, Observation):   # a plant that re-simulates the last step: it must match
+        for nm, v in again.values.items():
+            v = np.asarray(v)
+            if nm in obs.values and v.size and not np.array_equal(np.asarray(obs.values[nm])[-v.size:], v):
+                raise RuntimeError(f"resumed plant doesn't reproduce {nm} of step {k} from {ck.path}")
+        if not math.isclose(again.t_end_s, obs.t_end_s, abs_tol=1e-9):
+            raise RuntimeError(f"resumed plant is at t={again.t_end_s} s, the checkpoint at {obs.t_end_s} s")
+    return obs, st["beta"], float(st["mu"]), k + 1
 
 
 # ---------------------------------------------------------------- Table 2
@@ -548,6 +655,9 @@ TABLE2_DEFAULTS: dict[str, Any] = {
     "signal": "beta_arv", "signal_units": "uV", "amplitude_units": "mA", "read": "latest",
     "to_uV": None, "signal_map": {},
     "time_scale": 1.0, "run_dir": "runs/fleming2020selftuning", "run_missing": True,
+    # checkpoints (pawtrace.checkpoint): where a stopped run resumes from. Under `pawtrace run`
+    # they go to its store; otherwise to <run_dir>/checkpoints. Every 10 min of wall time by default.
+    "checkpoints": True, "checkpoint_every_s": 600.0, "checkpoint_every_steps": None, "checkpoint_keep": 3,
 }
 
 
@@ -583,14 +693,22 @@ def _resolve(run_dir: str | Path) -> Path:
 
 
 def run_table2(config: Mapping[str, Any], seed: int, plant_factory: PlantFactory | None = None,
-               ) -> dict[str, dict]:
+               *, restart: bool = False, fresh: bool = False) -> dict[str, dict]:
     """Run or load every (scenario, controller) of the config; return the table2 panel series.
 
     With `run_missing` false (or no `plant_factory`) only finished saved runs are used; missing
     ones give NaN. Run ids: `<scenario id>-<label>-s<seed>` in `run_dir` (relative to the repo).
+    A run that was stopped resumes from its newest checkpoint (`checkpoints`); `fresh` (or
+    `pawtrace run --fresh`) deletes its checkpoints and progress file and starts it over.
     """
     cfg = {**TABLE2_DEFAULTS, **config}
     run_dir = _resolve(cfg["run_dir"])
+    store = None
+    if cfg["checkpoints"] and cfg["run_missing"] and plant_factory is not None:
+        from pawtrace.checkpoint import for_run
+
+        store = for_run(default_root=run_dir / "checkpoints", every_s=cfg["checkpoint_every_s"],
+                        every_steps=cfg["checkpoint_every_steps"], keep=int(cfg["checkpoint_keep"]), fresh=fresh)
     scale = float(cfg["time_scale"])
     results: dict[str, dict[str, ScenarioResult | None]] = {}
     scen: dict[str, Scenario] = {}
@@ -605,7 +723,8 @@ def run_table2(config: Mapping[str, Any], seed: int, plant_factory: PlantFactory
             if cfg["run_missing"] and plant_factory is not None:
                 res = run_scenario(plant_factory, ctrl, sc, seed=seed, out_dir=run_dir, run_id=rid,
                                    impedance_mode=cfg["impedance_mode"], z0_kohm=cfg["z0_kohm"],
-                                   signal_map=cfg["signal_map"], reuse=True)
+                                   signal_map=cfg["signal_map"], reuse=True, restart=restart or fresh,
+                                   checkpoints=store)
             else:   # saved runs only, checked against this config (and the plant, when given)
                 res = run_scenario(plant_factory, ctrl, sc, seed=seed, out_dir=run_dir, run_id=rid,
                                    impedance_mode=cfg["impedance_mode"], z0_kohm=cfg["z0_kohm"],

@@ -15,7 +15,7 @@ Pulses come from `adapters.PulseClock`.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
@@ -148,3 +148,21 @@ class MockPlant:
         obs = Observation(t0, t1, {"beta_power": beta, "pop_rate": pop},
                           {s.name: s for s in self._caps.signals})
         return StepResult(obs, pulses, self._stim)
+
+    # -- checkpoints (pawtrace.checkpoint.Checkpointable)
+
+    def save_checkpoint(self, path) -> dict:
+        """Everything `step` changes, as JSON (the RNG's full bit-generator state included)."""
+        return {"seed": self.seed, "rng": self._rng.bit_generator.state, "stim": asdict(self._stim),
+                "x": self._x, "n": self._n, "clock_last": self._clock._last}
+
+    def load_checkpoint(self, path, state: dict) -> None:
+        """Back to a saved state (in place of `reset`); the run's observation is the caller's to keep."""
+        self.seed = state["seed"]
+        self._rng = np.random.default_rng()
+        self._rng.bit_generator.state = state["rng"]
+        self._stim = StimState(**state["stim"])
+        self._x = state["x"]
+        self._n = state["n"]
+        self._clock.reset()
+        self._clock._last = state["clock_last"]
