@@ -40,3 +40,33 @@ mean over the 5 s. NEURON column: the plant side's calibration (`extras/fleming2
   level, 14 spikes/s and a 14 Hz peak, fall at about 0.2195 and 0.212 nA on this model, and the
   peak-calibrated level sits where the beta rhythm is barely there.
 - Interpolated, not simulated: 14 spikes/s between 0.218 (13.2) and 0.220 (14.9) is about 0.2195 nA.
+
+## Scenario 2 against NEURON's Table 2 logs, dec 11 2026
+
+`selftuning_s2.py` (float32, 8 seeds, low drive 0.218 nA as Table 2 ran it, the selftuning branch's
+own controllers and scenario), scored by `compare_table2.py` against the NEURON Table 2 run's
+partial logs (seed 0, read-only, stopped by Devin's call at ~70 s) over the window both cover,
+0-64.3 s. NEURON gives one value; the twin gives one per seed.
+
+| Controller | Measure | NEURON (seed 0) | Twin, 8 seeds: mean [min, max] |
+|---|---|---|---|
+| off | mean ARV, low 0-10 s (uV) | 0.080 | 0.071 [0.067, 0.077] |
+| off | mean ARV, high 10-40 s | 0.229 | 0.233 [0.228, 0.242] |
+| off | mean ARV, low 40-64.3 s | 0.075 | 0.076 [0.073, 0.079] |
+| self-tuning | MSE % of off | 31.7 | 29.8 [27.4, 32.7] |
+| self-tuning | power (uW) | 10.3 | 9.8 [9.3, 10.3] |
+| self-tuning | mean amplitude, high 10-40 s (mA) | 1.85 | 1.82 [1.79, 1.88] |
+| P10 | MSE % of off | 47.2 | 40.8 [37.3, 48.3] |
+| P10 | power (uW) | 6.05 | 5.81 [5.63, 5.99] |
+| P40 | MSE % of off | 34.1 | 29.1 [26.3, 31.8] |
+| P40 | power (uW) | 19.2 | 19.4 [19.1, 19.7] |
+
+Full per-segment rows: `compare_table2.py` output (`runs/s2-vs-table2/compare.json`).
+
+- The closed loop behaves alike: amplitudes, powers and the controlled ARV in each segment sit
+  inside or at the edge of the twin's seed range, for all three controllers.
+- NEURON's DBS-off run reads higher in the first 10 s (0.080 uV, above all 8 twin seeds). That
+  run is the denominator of every MSE %, so it alone lifts NEURON's P10 and P40 MSE % above the
+  twin's (a smaller off error makes the same controlled error a bigger percentage). One NEURON
+  seed can't say whether that's chance or systematic; step (c) will.
+- Not a pre-registered test, and float32; the window is half of Table 2's 130 s.
