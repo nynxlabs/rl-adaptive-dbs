@@ -68,7 +68,7 @@ def run_twin(out, dtype_name, nseeds, indep):
                 labels.append((group, s, kind))
     tw = batch.copies(ss, idx, jnp.stack(keys))
     del ss
-    loop = batch.ClosedLoop(tw, SS_MS)
+    loop = batch.ClosedLoop(tw, SS_MS, keep_all=True)  # the metrics need the whole LFP and spike record
     ctrls = []
     for g, s, kind in labels:
         ctrls.append(controllers(kind, 1)[0])
@@ -124,8 +124,9 @@ def metrics(d, spk_bins, beta_calls, amp_calls, cond):
         tk = 2.02 + 0.02 * k
         sel = (tk >= w0 - 1e-9) & (tk < w1 - 1e-9)
         out["B_ctrl"] = float(np.mean(beta_calls[sel]))
-        a = np.asarray(amp_calls)[sel]
-        out["A"], out["P"] = float(a.mean()), float((a ** 2).mean())
+        if cond == "CL":  # A and P are pre-registered for the closed loop only (OL holds 2.5 mA)
+            a = np.asarray(amp_calls)[sel]
+            out["A"], out["P"] = float(a.mean()), float((a ** 2).mean())
         out["mse_rel"] = float(np.mean(((beta_calls[sel] - SETPOINT) / SETPOINT) ** 2))
     from scipy import signal
     f, p = signal.welch(d[1:][i0 - 1:i1 - 1], fs=FS, nperseg=int(0.5 * FS), noverlap=int(0.25 * FS), window="hann")

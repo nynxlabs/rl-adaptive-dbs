@@ -19,7 +19,8 @@ one() {  # seed, kind, controller
   local t0; t0=$(date +%s)
   scruff timeout 3h .venv/bin/python -I twin/neuron_net.py dbs --out "$out" --seed "$s" --ss "$SS/steady-state-ss$((s % 5))/steady_state.bin" \
     --controller "$ctl" --runtime-ms 3520 > "$out/log.txt" 2>&1
-  echo "$(date -Is) rc=$? $(( $(date +%s) - t0 ))s $name"
+  local rc=$?
+  echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s $name"
 }
 export -f one; export OUT SS
 for s in $(seq 0 $((NSEEDS - 1))); do

@@ -156,13 +156,13 @@ the float64 twin standing in for NEURON (`parity/stats.py compare-twin`; 16 seed
 
 | Twin set | vs | Verdict | Closest call |
 |---|---|---|---|
-| float64, 16 independent steady states | float64, 5 shared steady states | **pass** (all 26 primary metrics) | OFF B: CI [-4e-7, +4.2e-5] vs delta 4.5e-5 |
-| float32, shared | float64, shared | **inconclusive**: 25 pass, CL P inconclusive | CL P: CI [-0.08, +0.38] vs delta 0.36 (diff +0.15, 10 %) |
-| float32, independent | float64, independent | **pass** (all 26) | CL P: CI [-0.23, +0.21] vs delta 0.38 |
+| float64, 16 independent steady states | float64, 5 shared steady states | **pass** (all 25 primary metrics) | OFF B: CI [-4e-7, +4.2e-5] vs delta 4.5e-5 |
+| float32, shared | float64, shared | **inconclusive**: 24 pass, CL P inconclusive | CL P: CI [-0.08, +0.38] vs delta 0.36 (diff +0.15, 10 %) |
+| float32, independent | float64, independent | **pass** (all 25) | CL P: CI [-0.23, +0.21] vs delta 0.38 |
 
 The first row is the pre-registered check of the shared-steady-state design: it doesn't move the
 statistics. float32 trajectories leave float64's within ~60 ms (step (b)), so these runs are
-effectively independent samples of the same process; in 32 of 33 metric tests float32 is
+effectively independent samples of the same process; in 49 of 50 metric tests float32 is
 equivalent to float64, and the one inconclusive interval contains 0. Whether float32 passes
 against NEURON is decided by the NEURON runs, by the same rules.
 

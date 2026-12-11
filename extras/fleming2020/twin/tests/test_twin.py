@@ -134,3 +134,25 @@ def test_pallas_cable_step_matches_xla(lanes):
     for _ in range(50):
         sa, sb = a(sa), b(sb)
     assert max(float(jnp.max(jnp.abs(sa[k] - sb[k]))) for k in sa) < 1e-9
+
+
+@needs_upstream
+@pytest.mark.skipif(not GPU, reason="2 s of network time: GPU only")
+def test_closed_loop_bounded_memory_gives_the_same_run():
+    """The default loop drops host LFP / spike bins it no longer needs; the observations and the run
+    must equal those of a loop that keeps everything, and the kept record must stay small."""
+    keys = batch.seed_keys([3, 4])
+    obs = []
+    for keep_all in (True, False):
+        tw = batch.Twin(keys, jnp.float32)
+        loop = batch.ClosedLoop(tw, ss_ms=0.0, keep_all=keep_all)
+        o = [loop.start()]
+        for amp in (0.0, 2.5, 1.0, 3.5, 2.0):
+            o.append(loop.step(np.full(2, amp)))
+        obs.append(o)
+        if not keep_all:
+            assert len(tw.lfp) <= batch.WINDOW_SAMPLES + batch.PER_CALL + 2
+            assert o[4]["amplitude"].max() == 3.0  # 3.5 mA clipped to the script's 3 mA
+    for a, b in zip(*obs):
+        assert np.array_equal(a["beta"], b["beta"]) and np.array_equal(a["lfp"], b["lfp"])
+        assert np.array_equal(a["rates"], b["rates"])

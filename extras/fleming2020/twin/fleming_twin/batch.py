@@ -276,6 +276,9 @@ def beta_arv(stream):
     return y[..., -2 * TAIL_SAMPLES:-TAIL_SAMPLES].mean(axis=-1)
 
 
+AMP_MAX_MA = 3.0  # the script's controllers clip to 0..3 mA (Controllers.py MaxValue)
+
+
 class ClosedLoop:
     """The amplitude-modulation script's loop for B copies: after the steady state (``ss_ms`` of
     simulated time, already run or run here), a controller call every 20 ms from 2.02 s on.
@@ -290,9 +293,14 @@ class ClosedLoop:
     neuron since the previous call (exact NetCon crossings; ``stepper.py`` counts -20 mV crossings
     of 2 kHz samples instead; call 0: since the steady state), ``amplitude`` (B,) the amplitude of
     the period just ended.
+
+    By default only the LFP the next call's beta window needs is kept on the host (and the spike bins
+    from then on), so long runs don't grow; ``keep_extra`` keeps that many more samples, and
+    ``keep_all=True`` keeps the whole run (``twin.lfp`` / ``twin.spk``, for analysis).
+    Amplitudes are clipped to the script's 0..3 mA.
     """
 
-    def __init__(self, twin: Twin, ss_ms=6000.0, keep_lfp=None):
+    def __init__(self, twin: Twin, ss_ms=6000.0, keep_extra=0, keep_all=False):
         self.twin = twin
         self.train = dbs.PulseTrain(ss_ms, DT)
         self.ss_steps = int(round(ss_ms / DT))
@@ -301,7 +309,7 @@ class ClosedLoop:
         self.prev = None  # (j0, unit, A, NE) of the last segment written
         self.amp = np.zeros(twin.B)
         self.history = dict(beta=[], amplitude=[], t_s=[])
-        self.keep_lfp = keep_lfp  # None: keep the whole LFP; else drop samples older than the window by this many
+        self.keep_extra, self.keep_all = int(keep_extra), bool(keep_all)
 
     def _obs(self, j_from):
         tw, k = self.twin, self.k
@@ -312,8 +320,10 @@ class ClosedLoop:
         lfp = tw.lfp_series(j_from, j_now)
         cnt, steps = tw.take_spikes()
         rates = cnt / N / (steps * DT / 1000.0)
-        if self.keep_lfp is not None:
-            tw.forget_before(min(self.j_ss + int(idx[idx > 0].min()), j_from) - self.keep_lfp)
+        if not self.keep_all:
+            # the next call's window starts PER_CALL samples later than this one's; this call's own
+            # samples since j_from were just returned
+            tw.forget_before(min(self.j_ss + int(idx[idx > 0].min()), j_now) - self.keep_extra)
         obs = dict(k=k, t_s=round(k * dbs.PERIOD_MS / 1000.0, 9), beta=beta, lfp=lfp, rates=rates, amplitude=self.amp.copy())
         self.history["beta"].append(beta)
         self.history["t_s"].append(obs["t_s"])
@@ -331,7 +341,7 @@ class ClosedLoop:
 
     def step(self, amplitudes_mA):
         tw, k = self.twin, self.k
-        amp = np.clip(np.asarray(amplitudes_mA, float), 0.0, None)
+        amp = np.clip(np.asarray(amplitudes_mA, float), 0.0, AMP_MAX_MA)
         assert amp.shape == (tw.B,)
         n0, n1 = self.train.call_step(k), self.train.call_step(k + 1)
         assert tw.n == n0

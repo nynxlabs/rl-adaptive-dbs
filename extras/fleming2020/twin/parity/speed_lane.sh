@@ -16,7 +16,8 @@ run() {  # name, then speed.py arguments
   [[ -f $OUT/$name.json ]] && { echo "skip $name"; return; }
   scruff --test --gpu -n "fleming-speed-$name" bash -c \
     "timeout 3300 twin/.venv/bin/python twin/parity/speed.py --out $OUT/$name.json $* > $OUT/$name.log 2>&1"
-  echo "$(date -Is) rc=$? $name"
+  local rc=$?
+  echo "$(date -Is) rc=$rc $name"
 }
 run f64 --dtypes f64 --copies 1 12 64 256
 run f32 --dtypes f32 --copies 1 12 64 256

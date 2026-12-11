@@ -256,7 +256,7 @@ entries:
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:70-98 (generate_DBS_Signal; :90 DBS_Signal[-1] = 0), :375-389 (initial all-zero vector, first pulse at the first call), :351-359 (call times), :479 (run to call - dt), :511-522 (segment write)"
       - "twin: extras/fleming2020/twin/fleming_twin/dbs.py:29-40 (the script's function), :47-75 (PulseTrain)"
-      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:332-361 (ClosedLoop.step paints the segments)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:342-370 (ClosedLoop.step paints the segments)"
       - "check: extras/fleming2020/twin/tests/test_twin.py:88-113 (segments follow the script's function; onsets 1/130 s apart)"
     tested_on: {seeds: [], runs: [], tier: unit,
                 result: "unit test passes against the copied script function; no NEURON comparison yet (step (b) runs without DBS; step (c) pending)"}
@@ -326,7 +326,7 @@ entries:
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:101-108 (make_beta_cheby1_filter), :111-124 (calculate_avg_beta_power), :138 (filter at the recording rate), :351-356 (window and tail lengths), :461, :484-491 (stream built per call), :502 (ARV at each call)"
       - "replaces: extras/fleming2020/runner.py:386-394 (drop_boundary_repeats: why the padding copies exist)"
-      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:249-253 (filter, window, tail), :256-270 (script_stream_index), :273-276 (beta_arv), :306-321 (ClosedLoop._obs)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:249-253 (filter, window, tail), :256-270 (script_stream_index), :273-276 (beta_arv), :314-332 (ClosedLoop._obs)"
       - "check: extras/fleming2020/twin/tests/test_twin.py:68-85 (stream index matches the script's stream)"
     tested_on: {seeds: [], runs: [], tier: unit,
                 result: "the stream layout matches a simulated script stream; the beta values are not yet compared with NEURON's (step (c), metric B_ctrl, pending)"}
@@ -483,7 +483,7 @@ entries:
       - "twin: extras/fleming2020/twin/fleming_twin/network.py:143-165 (state in dtype, times float64); extras/fleming2020/twin/parity/net.py:31"
       - "check: extras/fleming2020/twin/parity/cells.py (--dtype f32), extras/fleming2020/twin/parity/net.py (--f32)"
     tested_on: {seeds: [0], runs: ["twin/runs/cells_parity_f32.json", "twin/runs/neuron/b/twin_f32_vs_base.json"], tier: "a, b",
-                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) twin-only, float32 vs float64 by the pre-registered test: independent steady states pass all 26 primary metrics, shared ones pass 25 with CL P inconclusive (CI [-0.08, +0.38] vs delta 0.36); vs NEURON pending"}
+                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) twin-only, float32 vs float64 by the pre-registered test: independent steady states pass all 25 primary metrics, shared ones pass 24 with CL P inconclusive (CI [-0.08, +0.38] vs delta 0.36); vs NEURON pending"}
     decided: 2026-12-10
 
   - id: port.float32_safe_arithmetic
@@ -569,11 +569,11 @@ entries:
     status: testing
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:369 (run_to_steady_state), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:469 (run_from_steady_state)"
-      - "replaces: extras/fleming2020/twin/parity/neuron_c_lane.sh:10-17 (NEURON seeds from steady-state-ss(s mod 5))"
+      - "replaces: extras/fleming2020/twin/parity/neuron_c_queue.sh:15-28 (NEURON seeds from steady-state-ss(s mod 5))"
       - "twin: extras/fleming2020/twin/parity/stats.py:53-71 (steady states for keys 1000-1004, then copies)"
       - "check: extras/fleming2020/twin/PARITY.md:31-43, :73-75"
     tested_on: {seeds: [0-15, 2000-2015], runs: ["twin/runs/twin-c/f64_indep_vs_shared.json"], tier: c,
-                result: "twin-only half: 16 independent steady states vs 5 shared, float64, pre-registered test with the shared set as reference: pass on all 26 primary metrics (closest OFF B, CI [-4e-7, +4.2e-5] vs delta 4.5e-5). The NEURON half waits on the NEURON (c) runs"}
+                result: "twin-only half: 16 independent steady states vs 5 shared, float64, pre-registered test with the shared set as reference: pass on all 25 primary metrics (closest OFF B, CI [-4e-7, +4.2e-5] vs delta 4.5e-5). The NEURON half waits on the NEURON (c) runs"}
     decided: 2026-12-10
 
   # ------------------------------------------------------------------ dropped or simplified
@@ -652,13 +652,13 @@ entries:
     item: twin.patch_features
     type: deviation
     value: {not_ported: ["patch 0002's pulse schedules (FLEMING_PULSE_SCHEDULE) and recording interval", "patch 0003's file-descriptor stepping protocol and bounded-memory vectors"],
-            instead: "batch.ClosedLoop, an in-process loop with one call per 20 ms; bounded memory isn't needed (the twin builds each segment on the fly)"}
+            instead: "batch.ClosedLoop, an in-process loop with one call per 20 ms; host memory bounded by default: only the next beta window's LFP is kept (keep_all=True keeps the whole run for analysis)"}
     source: reference-code
     reason: "Our patches add protocols to the NEURON scripts for the DLEP panel and the plant. The twin replaces the stepping protocol with a Python object and has no pulse-schedule mode, so the DLEP panel can't run on it yet."
     status: proposed
     evidence:
       - "replaces: extras/fleming2020/patches/0002-pulse-schedule.patch, extras/fleming2020/patches/0003-external-stepping.patch"
-      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:279-361 (ClosedLoop)"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:279-371 (ClosedLoop)"
     tested_on: {seeds: [], runs: [], tier: none, result: "feature gap"}
     decided: 2026-12-10
 
