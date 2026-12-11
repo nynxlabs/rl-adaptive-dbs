@@ -146,3 +146,22 @@ step. The twin first diverged at 35.2 ms (interneuron 57) while it ordered a tra
 before a spike arriving in the same step; NEURON orders them by their exact float64 times (spike
 events at its accumulated t + 1e-10, plus the delay; a pulse ends at its last spike's time + Cdur).
 With those times (`synapse.deliver`) the twin no longer diverges at all.
+
+### (c) Statistics over seeds: twin-only checks (NEURON side pending)
+
+The NEURON (c) runs take ~2 h each here (0.45-0.5 simulated ms/s), longer than scruff's 60-min
+test-lane cap, so they wait on a plan for slicing them. Meanwhile, the same pre-registered test with
+the float64 twin standing in for NEURON (`parity/stats.py compare-twin`; 16 seeds each side, Welch
+90 % CI against the same deltas):
+
+| Twin set | vs | Verdict | Closest call |
+|---|---|---|---|
+| float64, 16 independent steady states | float64, 5 shared steady states | **pass** (all 26 primary metrics) | OFF B: CI [-4e-7, +4.2e-5] vs delta 4.5e-5 |
+| float32, shared | float64, shared | **inconclusive**: 25 pass, CL P inconclusive | CL P: CI [-0.08, +0.38] vs delta 0.36 (diff +0.15, 10 %) |
+| float32, independent | float64, independent | **pass** (all 26) | CL P: CI [-0.23, +0.21] vs delta 0.38 |
+
+The first row is the pre-registered check of the shared-steady-state design: it doesn't move the
+statistics. float32 trajectories leave float64's within ~60 ms (step (b)), so these runs are
+effectively independent samples of the same process; in 32 of 33 metric tests float32 is
+equivalent to float64, and the one inconclusive interval contains 0. Whether float32 passes
+against NEURON is decided by the NEURON runs, by the same rules.

@@ -183,58 +183,73 @@ def verdict(lo, hi, d):
     return "fail"
 
 
-def compare(twin_dir, neuron_dir, group="shared", js=None):
+def twin_sets(twin_dir, group="shared"):
+    """Per-condition metric dicts of one group of a twin.npz."""
     z = np.load(os.path.join(twin_dir, "twin.npz"))
-    labels = [l.split("/") for l in z["labels"]]
-    tw = {"OFF": [], "OL": [], "CL": []}
-    for i, (g, s, kind) in enumerate(labels):
+    out = {"OFF": [], "OL": [], "CL": []}
+    for i, l in enumerate(z["labels"]):
+        g, s, kind = l.split("/")
         if g != group:
             continue
         d = np.concatenate([[0.0], z["lfp"][i]])
         spk = z["spk"][i].astype(np.int64)
         beta, amp = z["beta"][i], z["amp"][i]
         if kind == "ol":
-            tw["OFF"].append(metrics(d, spk, beta, amp, "OFF"))
-            tw["OL"].append(metrics(d, spk, beta, amp, "OL"))
+            out["OFF"].append(metrics(d, spk, beta, amp, "OFF"))
+            out["OL"].append(metrics(d, spk, beta, amp, "OL"))
         else:
-            tw["CL"].append(metrics(d, spk, beta, amp, "CL"))
-    nr = {"OFF": [], "OL": [], "CL": []}
+            out["CL"].append(metrics(d, spk, beta, amp, "CL"))
+    return out
+
+
+def neuron_sets(neuron_dir):
+    out = {"OFF": [], "OL": [], "CL": []}
     emu_worst = 0.0
     for path in sorted(glob.glob(os.path.join(neuron_dir, "*", "dbs.npz"))):
         kind = os.path.basename(os.path.dirname(path)).split("-")[0]
         d, bins, beta, amp, meta = neuron_metrics(path)
         emu_worst = max(emu_worst, meta["beta_emulation_max_rel"])
         if kind == "ol":
-            nr["OFF"].append(metrics(d, bins, beta, amp, "OFF"))
-            nr["OL"].append(metrics(d, bins, beta, amp, "OL"))
+            out["OFF"].append(metrics(d, bins, beta, amp, "OFF"))
+            out["OL"].append(metrics(d, bins, beta, amp, "OL"))
         else:
-            nr["CL"].append(metrics(d, bins, beta, amp, "CL"))
+            out["CL"].append(metrics(d, bins, beta, amp, "CL"))
     print("beta ARV emulation vs the script's own values (NEURON runs): max rel diff %.2g" % emu_worst)
-    off_b = np.mean([m["B"] for m in nr["OFF"]]) if nr["OFF"] else np.nan
+    return out
+
+
+def judge(tw, ref, label, js=None):
+    """The pre-registered test of ``tw`` against the reference ``ref`` (NEURON, or another twin set)."""
+    off_b = np.mean([m["B"] for m in ref["OFF"]]) if ref["OFF"] else np.nan
     rows = []
     for cond in ("OFF", "OL", "CL"):
-        if not tw[cond] or not nr[cond]:
+        if not tw[cond] or not ref[cond]:
             continue
         for metric in tw[cond][0]:
             a = [m[metric] for m in tw[cond]]
-            b = [m[metric] for m in nr[cond]]
+            b = [m[metric] for m in ref[cond]]
             diff, lo, hi = welch_ci(a, b)
             dl = delta(metric, np.mean(b), off_b)
             rows.append(dict(cond=cond, metric=metric, n_twin=len(a), n_neuron=len(b), twin_mean=float(np.mean(a)),
                              neuron_mean=float(np.mean(b)), diff=float(diff), ci90=[float(lo), float(hi)],
                              delta=dl, verdict=verdict(lo, hi, dl) if dl is not None else "report"))
     for r in rows:
-        print("%-4s %-14s twin %-11.4g neuron %-11.4g diff %+.3g  CI90 [%+.3g, %+.3g]  delta %-9s %s" % (
+        print("%-4s %-14s twin %-11.4g ref %-11.4g diff %+.3g  CI90 [%+.3g, %+.3g]  delta %-9s %s" % (
             r["cond"], r["metric"], r["twin_mean"], r["neuron_mean"], r["diff"], r["ci90"][0], r["ci90"][1],
             "%.3g" % r["delta"] if r["delta"] is not None else "-", r["verdict"]))
     prim = [r for r in rows if r["verdict"] != "report"]
     overall = "pass" if prim and all(r["verdict"] == "pass" for r in prim) else (
         "fail" if any(r["verdict"] == "fail" for r in prim) else "inconclusive")
-    print("step (c) %s (%s): %s" % (group, os.path.basename(twin_dir.rstrip("/")), overall))
+    print("step (c) %s: %s" % (label, overall))
     if js:
         with open(js, "w") as fh:
-            json.dump(dict(group=group, overall=overall, rows=rows), fh, indent=1)
+            json.dump(dict(label=label, overall=overall, rows=rows), fh, indent=1)
     return overall, rows
+
+
+def compare(twin_dir, neuron_dir, group="shared", js=None):
+    return judge(twin_sets(twin_dir, group), neuron_sets(neuron_dir),
+                 "%s (%s) vs NEURON" % (group, os.path.basename(twin_dir.rstrip("/"))), js)
 
 
 def main():
@@ -250,11 +265,20 @@ def main():
     c.add_argument("--neuron", required=True)
     c.add_argument("--group", default="shared")
     c.add_argument("--json")
+    r = sub.add_parser("compare-twin", help="one twin set against another (float32 vs float64, shared vs independent steady states)")
+    r.add_argument("--twin", required=True)
+    r.add_argument("--group", default="shared")
+    r.add_argument("--ref", required=True)
+    r.add_argument("--ref-group", default="shared")
+    r.add_argument("--json")
     a = ap.parse_args()
     if a.cmd == "twin":
         run_twin(a.out, a.dtype, a.seeds, a.indep)
-    else:
+    elif a.cmd == "compare":
         compare(a.twin, a.neuron, a.group, a.json)
+    else:
+        judge(twin_sets(a.twin, a.group), twin_sets(a.ref, a.ref_group), "%s %s vs %s %s" % (
+            os.path.basename(a.twin.rstrip("/")), a.group, os.path.basename(a.ref.rstrip("/")), a.ref_group), a.json)
 
 
 if __name__ == "__main__":
