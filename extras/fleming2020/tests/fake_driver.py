@@ -3,14 +3,14 @@
 """A stand-in for the model process in plant tests: speaks stepper.py's protocol with made-up
 numbers (beta falls with amplitude, cortical rate follows the drive), no NEURON.
 
-    python fake_driver.py [--misbehave none|crash|hang|spin|stall|wrong-amp|bad-k|error|diverge] [--at K]
+    python fake_driver.py [--misbehave none|crash|hang|spin|stall|wrong-amp|bad-k|error|diverge|ckpt-fail] [--at K]
                           [--resume DIR] --fds IN,OUT
 
 A ``cmd`` with ``"checkpoint": DIR`` makes it write DIR/model.json (its state after that call) and
 DIR/neuron.bin, then answer with a ``checkpoint`` message before the next obs. ``--resume DIR``
 starts from such a folder: the hello says ``resumed_from_call``, and the loop goes on from the
 call after the saved one. ``--misbehave diverge`` (resumed runs only) perturbs the first resumed
-obs's beta ARV by 1e-12.
+obs's beta ARV by 1e-12; ``--misbehave ckpt-fail`` answers every checkpoint request with an error.
 """
 import argparse
 import json
@@ -85,7 +85,9 @@ while True:
     onsets = [round(t0 + i / 130.0, 8) for i in range(3)] if amp > 0 else []
     shown = amp + 0.5 if a.misbehave == "wrong-amp" and k + 1 == a.at else amp
     delivered = {"amplitude_mA": shown, "onsets_s": onsets, "widths_ms": [0.06] * len(onsets), "gpe_entrained": 0}
-    if cmd.get("checkpoint") is not None:
+    if cmd.get("checkpoint") is not None and a.misbehave == "ckpt-fail":
+        send({"type": "checkpoint", "k": k, "path": cmd["checkpoint"], "error": "OSError: no space left on device"})
+    elif cmd.get("checkpoint") is not None:
         ckdir = cmd["checkpoint"]
         os.makedirs(ckdir, exist_ok=True)
         with open(os.path.join(ckdir, "model.json"), "w") as fh:

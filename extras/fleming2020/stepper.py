@@ -388,8 +388,11 @@ class Stepper:
         t0 = time.monotonic()
         try:
             files = self.save_checkpoint(path, index, g)
-        except Exception as e:  # noqa: BLE001 - the parent gets the reason, the run stops
-            self.fail("checkpoint at call %d failed: %s: %s" % (index, type(e).__name__, e))
+        except Exception as e:  # noqa: BLE001 - a checkpoint that can't be written (disk full, ...):
+            # the parent drops it and the run goes on; the simulation state is untouched
+            self.send({"type": "checkpoint", "k": index, "path": path,
+                       "error": "%s: %s" % (type(e).__name__, e)})
+            return
         self.send({"type": "checkpoint", "k": index, "path": path, "files": files,
                    "save_s": round(time.monotonic() - t0, 3), "sim_t_ms": float(_h().t)})
 

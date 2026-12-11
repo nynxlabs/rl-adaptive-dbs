@@ -512,3 +512,18 @@ def test_checkpoints_need_a_bounded_plant(tmp_path):
             p.checkpoint_next_step(tmp_path / "ck")
     finally:
         p.close()
+
+
+def test_a_checkpoint_the_model_cant_write_is_an_error_and_the_run_goes_on(tmp_path):
+    p = ckmake(tmp_path, "f")
+    p.misbehave = "ckpt-fail"
+    p.reset()
+    try:
+        p.checkpoint_next_step(tmp_path / "ck")
+        p.step(0.02, StimCommand(amplitude=1.0))
+        with pytest.raises(RuntimeError, match="no space left"):
+            p.save_checkpoint(tmp_path / "ck")
+        r = p.step(0.02, StimCommand(amplitude=1.0))   # the model carries on
+        assert r.observation.values["beta_arv"].size
+    finally:
+        p.close()

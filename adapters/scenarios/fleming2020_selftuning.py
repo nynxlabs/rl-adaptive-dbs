@@ -24,9 +24,11 @@ licenses.yaml: `controller.fleming2020selftuning`.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import os
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -456,6 +458,8 @@ def run_scenario(
                     raise ValueError(f"{done} was run on another plant version ({(old.plant or {}).get('identity')} "
                                      f"vs {ident}); use another run_dir or move it")
             if (reuse or load_only) and old.complete:
+                if checkpoints is not None and not load_only:   # stopped between saving and cleaning up
+                    checkpoints.lane(rid).finish()
                 return old
         if load_only:
             return None
@@ -472,7 +476,8 @@ def run_scenario(
     if checkpoints is not None and _checkpointable(plant) and _checkpointable(controller):
         from pawtrace.checkpoint import KeyMismatch
 
-        lane = checkpoints.lane(rid, key={"run_id": rid, "fingerprint": want, "plant": result.plant})
+        lane = checkpoints.lane(rid, key={"run_id": rid, "fingerprint": want, "plant": result.plant,
+                                          "code": _code_sha256(controller, plant)})
         if restart:
             lane.clear()
         try:
@@ -495,7 +500,11 @@ def run_scenario(
     k0 = 0
     try:
         if ck is not None:
-            obs, beta, mu, k0 = _resume(ck, result, plant, controller)
+            try:
+                obs, beta, mu, k0 = _resume(ck, result, plant, controller)
+            except Exception as e:
+                raise RuntimeError(f"{rid}: resuming from checkpoint {ck.id} (step {ck.step}) failed: {e}\n"
+                                   "(restart=True, or --fresh, starts the run over)") from e
             lane.resumed(ck)
             resumed.append(ck.summary())
         if prog is not None:
@@ -553,7 +562,12 @@ def run_scenario(
                 fh.write(json.dumps({"kind": "step", "k": k, "row": row}) + "\n")
                 fh.flush()
             if pend is not None:
-                _save(pend, k, t_end, result, plant, controller, obs, beta, mu)
+                try:
+                    _save(pend, k, t_end, result, plant, controller, obs, beta, mu)
+                except Exception as e:  # noqa: BLE001 - a checkpoint that can't be written: go on without it
+                    pend.abort()
+                    result.meta.setdefault("checkpoint_errors", []).append({"k": k, "error": f"{type(e).__name__}: {e}"})
+                    warnings.warn(f"{rid}: checkpoint after step {k} not saved ({e}); the run goes on", stacklevel=1)
                 pend = None
             if progress is not None:
                 progress(k, n, row)
@@ -588,6 +602,28 @@ def run_scenario(
 CHECKPOINT_FORMAT = "fleming2020selftuning-checkpoint/1"
 
 
+def _json_default(o: Any) -> Any:
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    raise TypeError(f"{type(o).__name__} isn't JSON")
+
+
+def _code_sha256(controller: Any, plant: Any) -> str:
+    """The source of this runner and of the controller's and plant's modules: a resumed run must
+    continue with the code it started with."""
+    digest = hashlib.sha256()
+    files = {Path(__file__).resolve()}
+    for obj in (controller, plant):
+        src = inspect.getsourcefile(type(obj))
+        if src:
+            files.add(Path(src).resolve())
+    for f in sorted(files):
+        digest.update(f.name.encode() + b"\0" + f.read_bytes())
+    return digest.hexdigest()
+
+
 def _checkpointable(obj: Any) -> bool:
     return callable(getattr(obj, "save_checkpoint", None)) and callable(getattr(obj, "load_checkpoint", None))
 
@@ -605,8 +641,8 @@ def _save(pend: Any, k: int, t_end: float, result: ScenarioResult, plant: Any, c
     state = {"format": CHECKPOINT_FORMAT, "run_id": result.run_id, "k": k, "beta": _f(beta), "mu": mu,
              "obs": {"t_start_s": obs.t_start_s, "t_end_s": obs.t_end_s, "names": names,
                      "specs": {nm: asdict(obs.specs[nm]) for nm in names}},
-             "plant": _clean(pst), "controller": _clean(cst), "steps": result.steps}
-    (pend.path / "scenario.json").write_text(json.dumps(state, allow_nan=False))
+             "plant": pst, "controller": cst, "steps": result.steps}
+    (pend.path / "scenario.json").write_text(json.dumps(state, default=_json_default))   # NaN stays NaN
     pend.commit(meta={"t_end_s": t_end})
 
 

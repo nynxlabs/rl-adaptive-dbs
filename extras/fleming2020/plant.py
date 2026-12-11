@@ -408,6 +408,8 @@ class FlemingPlant:
         if ack is None or Path(ack["path"]) != (path / "model").resolve():
             raise RuntimeError(f"no model checkpoint in {path}: call checkpoint_next_step({str(path)!r}) before the step")
         self._ckpt_ack = None
+        if ack.get("error"):
+            raise RuntimeError(f"the model couldn't save its checkpoint in {path / 'model'}: {ack['error']}")
         np.savez(path / "plant.npz", pre_dbs_lfp=self.pre_dbs_lfp)
         state = {"format": CHECKPOINT_FORMAT, "k": self._k, "seed": self.seed, "identity": self.identity,
                  "drive_schedule": [list(x) for x in self.drive_schedule], "max_duration_s": self.max_duration_s,
