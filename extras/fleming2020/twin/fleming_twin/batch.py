@@ -146,7 +146,7 @@ def take_copies(st, idx, B):
             out[k] = {f: a.reshape(a.shape[:-1] + (B, N))[..., idx, :].reshape(a.shape[:-1] + (nb * N,)) for f, a in v.items()}
         elif k == "hist":
             out[k] = {f: a[:, idx] for f, a in v.items()}
-        elif k in ("str_ptr", "n"):
+        elif k in ("str_ptr", "n", "t", "hist_t"):
             out[k] = v
         elif k == "syn":
             out[k] = {kk: {f: a[idx] for f, a in s.items()} for kk, s in v.items()}

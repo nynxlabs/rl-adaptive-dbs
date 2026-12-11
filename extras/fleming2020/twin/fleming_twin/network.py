@@ -9,8 +9,8 @@ electrode distances from their position files, as Electrode_Distances.py compute
 
 Per step n (NEURON's fixed-step order, as the parity checks pin it):
 1. threshold crossings of v_n start spikes at t_n (10 mV; -10 mV on the cortical middle node);
-2. spikes that left their source D steps ago arrive (delays are whole steps), then synapses
-   whose transmitter pulse ends now switch off;
+2. spikes that left their source D steps ago arrive (delays are whole steps) and transmitter
+   pulses that end now switch off, in order of their exact times (``synapse.deliver``);
 3. currents at v_n, electrode inputs read at t_n + dt/2, backward Euler to v_{n+1};
 4. gates at v_{n+1}; synaptic R at t_{n+1}.
 """
@@ -65,6 +65,7 @@ class Topology:
     rx: np.ndarray = None                        # (100, 11) collateral transfer resistances (MOhm)
     gpe_rank: np.ndarray = None                  # GPe neuron -> position in GPe_Stimulation_Order
     str_steps: np.ndarray = None                 # (100, K) striatal spike steps, padded with -1
+    str_times: np.ndarray = None                 # (100, K) the same spikes' times (ms), padded with +inf
 
 
 def load(upstream=UPSTREAM) -> Topology:
@@ -82,7 +83,8 @@ def load(upstream=UPSTREAM) -> Topology:
             sel = np.flatnonzero(post == j)
             sel = sel[np.argsort(pre[sel], kind="stable")]
             pre_k[j, :len(sel)], w_k[j, :len(sel)], ok[j, :len(sel)] = pre[sel], w[sel], True
-        t.proj[name] = dict(pre=pre_k, w=w_k, ok=ok, D=int(round(delays[0] / DT)), src=src, tgt=tgt, rec=rec)
+        t.proj[name] = dict(pre=pre_k, w=w_k, ok=ok, D=int(round(delays[0] / DT)), delay_ms=float(delays[0]), src=src,
+                            tgt=tgt, rec=rec)
     # STN positions (z = 500 um) and the two recording electrodes: the scripts' bipolar LFP
     xy = np.loadtxt(os.path.join(upstream, "STN_xy_pos.txt"), delimiter=",")
     pos = np.stack([xy[0], xy[1], np.full(N, 500.0)], axis=1)
@@ -103,11 +105,13 @@ def load(upstream=UPSTREAM) -> Topology:
     order = np.loadtxt(os.path.join(upstream, "GPe_Stimulation_Order.txt"), delimiter=",").astype(int)
     t.gpe_rank = np.full(N, N, dtype=np.int32)
     t.gpe_rank[order] = np.arange(len(order))
-    trains = [np.round(np.asarray(x, float) / DT).astype(np.int64) for x in striatal_trains(upstream)]
+    trains = [np.sort(np.asarray(x, float)) for x in striatal_trains(upstream)]
     K = max(len(x) for x in trains) + 1
     t.str_steps = np.full((N, K), -1, dtype=np.int64)
+    t.str_times = np.full((N, K), np.inf)
     for i, x in enumerate(trains):
-        t.str_steps[i, :len(x)] = np.sort(x)
+        t.str_steps[i, :len(x)] = np.round(x / DT).astype(np.int64)
+        t.str_times[i, :len(x)] = x
     return t
 
 
@@ -154,6 +158,8 @@ def init_state(B, dtype=jnp.float64):
                  if not (p == "thal" and r == "A")}
     st["flag"] = {k: jnp.zeros((B, N), bool) for k in THRESHOLD}
     st["hist"] = {k: jnp.zeros((H, B, N), bool) for k in SOURCES}
+    st["hist_t"] = jnp.zeros((H,), jnp.float64)  # each slot's spike event time (NEURON's t + 1e-10)
+    st["t"] = jnp.zeros((), jnp.float64)         # NEURON's accumulated t at the start of the step
     st["str_ptr"] = jnp.zeros((N,), jnp.int32)
     st["n"] = jnp.zeros((), jnp.int32)
     return st
@@ -185,10 +191,10 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
     by_target = {}
     for name, p in proj.items():
         by_target.setdefault((p["tgt"], p["rec"]), []).append(name)
-    # spikes arriving together: the longest-delay projection's were queued first, so go first
-    by_target = {k: sorted(v, key=lambda nm: -proj[nm]["D"]) for k, v in by_target.items()}
+    # (events in one step go in order of their exact times: synapse.deliver)
     fan = {k: dict(w=f(np.concatenate([proj[nm]["w"] for nm in v], axis=1)),
                    ok=jnp.asarray(np.concatenate([proj[nm]["ok"] for nm in v], axis=1))) for k, v in by_target.items()}
+    str_times = jnp.asarray(topo.str_times)
     lfp_w = f(topo.lfp_w)
     rx = f(topo.rx.T)  # (11, N)
     str_steps = jnp.asarray(topo.str_steps)
@@ -200,6 +206,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
 
     def step(st, x):
         n = st["n"]
+        t_n = st["t"]
         # 1. spikes at t_n
         vals = _somas(st, B)
         spk, flag = {}, {}
@@ -209,29 +216,31 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
             flag[k] = above
         slot = jnp.mod(n, H)
         hist = {k: st["hist"][k].at[slot].set(spk[k]) for k in SOURCES}
+        hist_t = st["hist_t"].at[slot].set(t_n + synapse.SPIKE_EPS)
         # striatal trains: the next spike of each train, D steps back
         nxt = jnp.take_along_axis(str_steps, st["str_ptr"][:, None].astype(str_steps.dtype), axis=1)[:, 0]
         str_fire = nxt == (n - str_D)
+        str_t = jnp.take_along_axis(str_times, st["str_ptr"][:, None], axis=1)[:, 0]  # (N,) that spike's time
         str_ptr = st["str_ptr"] + str_fire.astype(jnp.int32)
         # 2. arrivals, then the synapses' events
         syn = {}
         for key, s in st["syn"].items():
             if key not in by_target:
-                syn[key] = synapse.deliver(s, n, jnp.zeros((B, N), dtype), jnp.zeros((B, N), dtype), cd)
+                syn[key] = synapse.deliver(s, n, jnp.full((B, N, 1), jnp.inf), jnp.zeros((1,), dtype), cd)
                 continue
-            arr = []
+            tarr = []
             for name in by_target[key]:
                 p = proj[name]
-                if p["src"] == "str":
+                if p["src"] == "str":  # a VecStim's event carries its train time exactly
                     src = jnp.broadcast_to(str_fire, (B, N))
+                    ta = (str_t + p["delay_ms"])[p["pre"]][None]
                 else:
-                    src = hist[p["src"]][jnp.mod(n - p["D"], H)]
-                arr.append(src[:, p["pre"]])  # (B, N_tgt, K)
-            arr = jnp.concatenate(arr, axis=2) & fan[key]["ok"][None]
-            cnt = jnp.sum(arr, axis=2).astype(dtype)
-            first = jnp.argmax(arr, axis=2)  # an idle synapse turns on with the first spike's weight
-            w = jnp.take_along_axis(jnp.broadcast_to(fan[key]["w"][None], arr.shape), first[..., None], axis=2)[..., 0]
-            syn[key] = synapse.deliver(s, n, cnt, w, cd)
+                    sl = jnp.mod(n - p["D"], H)
+                    src = hist[p["src"]][sl]
+                    ta = hist_t[sl] + p["delay_ms"]
+                tarr.append(jnp.where(src[:, p["pre"]], ta, jnp.inf))  # (B, N_tgt, K)
+            tarr = jnp.where(fan[key]["ok"][None], jnp.concatenate(tarr, axis=2), jnp.inf)
+            syn[key] = synapse.deliver(s, n, tarr, fan[key]["w"][None], cd)
         R = {k: s["R"] for k, s in syn.items()}
         zero = jnp.zeros((B, N), dtype)
         gA = lambda p: R.get((p, "A"), zero)
@@ -253,8 +262,9 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         i_syn = gA("stn") * (v_stn - cells.E_AMPA) + gG("stn") * (v_stn - cells.E_GABAA)
         lfp = i_syn @ lfp_w
         # 4. synapses at t_{n+1}
-        syn = {k: synapse.release(s, n + 1, kins[k[1]], DT) for k, s in syn.items()}
-        out = dict(new, syn=syn, flag=flag, hist=hist, str_ptr=str_ptr, n=n + 1)
+        t1 = synapse.advance_time(t_n, DT)
+        syn = {k: synapse.release(s, t1, kins[k[1]]) for k, s in syn.items()}
+        out = dict(new, syn=syn, flag=flag, hist=hist, hist_t=hist_t, str_ptr=str_ptr, n=n + 1, t=t1)
         y = {"lfp": lfp, "spk": {k: spk[k] for k in ("ctx_soma", "int", "stn", "gpe", "gpi", "thal")}}
         if record_spikes:
             y["spk"].update(ctx_mid=spk["ctx_mid"], ctx_coll=spk["ctx_coll"])

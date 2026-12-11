@@ -1,0 +1,74 @@
+# The Fleming 2020 twin: the authors' network in JAX, many copies at once on a GPU
+
+A rewrite of the Fleming, Dunn & Lowery (2020) cortico-basal ganglia network (the authors' NEURON
+model, fetched into `../.upstream/`) as pure JAX. It runs B copies of the network in lockstep, each
+with its own noise, DBS amplitude and cortical drive. The payoff is batches (seed sweeps, plants x
+controllers grids, RL training), not a faster single run. We trust it only as far as it matches the
+NEURON model: see [PARITY.md](PARITY.md).
+
+GPL-3.0 like the rest of `extras/fleming2020` (it is a port of the authors' GPL-3.0 code). The core
+never imports it.
+
+## What's ported
+
+Everything the amplitude-modulation script simulates, at NEURON's fixed step (dt = 0.01 ms) and in
+NEURON's order of operations (threshold checks and event delivery at t_n, currents at v_n with
+electrode inputs read at t_n + dt/2, backward Euler, `cnexp` gates at v_{n+1}, synaptic `release()`
+at t_{n+1}; the cell checks in PARITY.md pin each choice):
+
+| Part | Where | Notes |
+|---|---|---|
+| Cortical pyramidal cell: Pospischil soma + Foust axon (AIS, 10 myelin/node pairs, collateral) | `cable.py` | 137-node unbranched cable; zero-area junction nodes folded into series resistances; segment areas as NEURON computes them |
+| The collateral's `extracellular` mechanism and `xtra` stimulation | `cable.py` | xg = 1e9 makes it an activating-function term: Ve = is * rx * 1e6 mV per collateral segment |
+| Interneuron, STN (Otsuka), GPe/GPi (Terman), thalamus (Rubin & Terman) | `cells.py`, `mech.py` | NMODL `TABLE`s emulated (401 points, linear interpolation, end values outside) |
+| Destexhe AMPA / GABAa synapses | `synapse.py` | one of each per cell, as a state machine (weights don't add; the first arriving spike sets gmax) |
+| The 11 projections, delays, weights | `network.py` | read from the authors' `*_Connections.txt`; spikes arriving in the same step go in NEURON's order |
+| Striatal input | `network.py` | the authors' `Striatal_Spike_Times.npy` (read without PyNN) |
+| Noise | `batch.py` | NoisyCurrentSource N(0, 0.005^2) nA per ms; SynNoise N(0, 0.2^2) nA per step during 50-250 ms; drawn on the device per copy |
+| Bipolar STN LFP | `network.py` | STN AMPA + GABAa currents, the scripts' electrode distances and sigma = 0.27 S/m |
+| DBS waveform, GPe entrainment | `dbs.py`, `batch.py` | the script's `generate_DBS_Signal` segments per controller call, `Vector.play(continuous)` |
+| The controller loop and beta ARV | `batch.py` (`ClosedLoop`) | the script's Chebyshev filter and its padded LFP stream, so the biomarker is the script's own |
+
+## Using it
+
+```python
+import jax; jax.config.update("jax_enable_x64", True)
+import jax.numpy as jnp
+from fleming_twin import batch
+
+tw = batch.Twin(batch.seed_keys(range(64)), jnp.float32)   # 64 copies, t = 0
+loop = batch.ClosedLoop(tw, ss_ms=6000.0)                   # the script's 6 s steady state first
+obs = loop.start()                                          # runs to the first call (2.02 s after it)
+while True:
+    obs = loop.step(amplitudes_mA)                          # (64,): 20 ms at these amplitudes per copy
+    obs["beta"], obs["lfp"], obs["rates"]                   # (64,), (64, 40), (64, 6)
+```
+
+`ClosedLoop` is the batched counterpart of `stepper.py`: one call per 20 ms, the beta ARV the script
+computes at that call, the plain LFP since the previous call (2 kHz, PyNN's padding removed), the
+population rates (exact NetCon crossings), and a new amplitude per copy (0..3 mA, as the script's
+controllers clip). The authors' own `Controllers.py` classes work on it unchanged
+(`parity/stats.py` uses them).
+
+- **Copies:** `batch.copies(twin, idx, keys)` clones copies of a running twin (e.g. one steady state
+  into several seeds) with new noise keys.
+- **Chunks:** a run advances in compiled 20 ms chunks; the noise is drawn by absolute time, so how a
+  run is cut doesn't change it (`tests/test_twin.py`).
+- **Precision:** `float64` is the reference (the parity steps); `float32` is about 3-4x faster on our
+  RTX 3070, whose float64 rate is 1/64 of its float32 rate.
+- **Kernels:** on a GPU the cortical cable runs as one Pallas (Triton) kernel per step
+  (`kernels.py`); elsewhere as plain JAX (`cable.step`). They agree to 1e-12 mV in float64.
+
+## Environment
+
+Its own uv project (Python 3.12, `jax[cuda12]`), separate from the model's Python 3.8 `.venv`:
+
+    cd extras/fleming2020/twin && uv sync
+    scruff --test .venv/bin/python -m pytest -q tests
+
+The parity harnesses (`neuron_ref.py`, `neuron_net.py`) run in the model's `.venv` with the authors'
+code; `parity/*.py` run in the twin's environment. Commands and results: [PARITY.md](PARITY.md).
+
+## Speed
+
+See PARITY.md § Speed.

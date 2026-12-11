@@ -64,14 +64,18 @@ def simulate(meta, data, dbs_play="interp", release_at="state"):
         is_ = played(data["sig_times"], data["sig"], N, dbs_play)
         rx = np.asarray(meta["dbs"][1])
         ve = is_[:, None] * rx[None, :] * 1e6  # (N, 11) mV
-    ev = {"AMPA": (np.zeros(N, np.int32), np.zeros(N)), "GABAa": (np.zeros(N, np.int32), np.zeros(N))}
+    # per step: the arriving events' exact times (+inf: none) and weights
+    K = 4
+    ev = {r: (np.full((N, K), np.inf), np.zeros((N, K)), np.zeros(N, np.int32)) for r in ("AMPA", "GABAa")}
     for rec, w, times in meta["events"]:
-        cnt, wt = ev[rec]
+        ta, wt, cnt = ev[rec]
         for T in times:
             n = int(round(T / DT))
-            if cnt[n] == 0:
-                wt[n] = w
+            ta[n, cnt[n]], wt[n, cnt[n]] = T, w
             cnt[n] += 1
+    tacc = np.zeros(N + 1)  # NEURON's accumulated t
+    for k in range(N):
+        tacc[k + 1] = (tacc[k] + 0.5 * DT) + 0.5 * DT
     cd = int(round(synapse.CDUR_MS / DT))
     if kind == "cortical":
         s0 = cable.init(-68.0, -68.0, 1)
@@ -83,27 +87,26 @@ def simulate(meta, data, dbs_play="interp", release_at="state"):
         s0 = init(jnp.full((1,), -68.0))
         stepf = lambda s, i, gA, gG, ve_n: f(s, i, gA, gG, DT)
     sA, sG = synapse.init((1,)), synapse.init((1,))
-    xs = dict(n=jnp.arange(N), i=jnp.asarray(i_inj)[:, None], cA=jnp.asarray(ev["AMPA"][0])[:, None],
-              wA=jnp.asarray(ev["AMPA"][1])[:, None], cG=jnp.asarray(ev["GABAa"][0])[:, None],
-              wG=jnp.asarray(ev["GABAa"][1])[:, None])
+    xs = dict(n=jnp.arange(N), i=jnp.asarray(i_inj)[:, None], tA=jnp.asarray(ev["AMPA"][0])[:, None],
+              wA=jnp.asarray(ev["AMPA"][1])[:, None], tG=jnp.asarray(ev["GABAa"][0])[:, None],
+              wG=jnp.asarray(ev["GABAa"][1])[:, None], t0=jnp.asarray(tacc[:-1]), t1=jnp.asarray(tacc[1:]))
     if ve is not None:
         xs["ve"] = jnp.asarray(ve)[:, :, None]
 
     def body(carry, x):
         s, sA, sG = carry
         n = x["n"]
-        t_n = n * DT
-        sA = synapse.deliver(sA, n, x["cA"], x["wA"], cd)
-        sG = synapse.deliver(sG, n, x["cG"], x["wG"], cd)
+        sA = synapse.deliver(sA, n, x["tA"], x["wA"], cd)
+        sG = synapse.deliver(sG, n, x["tG"], x["wG"], cd)
         if release_at == "cur":
-            sA = synapse.release(sA, n, synapse.AMPA, DT, 0.5)
-            sG = synapse.release(sG, n, synapse.GABAA, DT, 0.5)
+            sA = synapse.release(sA, x["t0"] + 0.5 * DT, synapse.AMPA)
+            sG = synapse.release(sG, x["t0"] + 0.5 * DT, synapse.GABAA)
         v_n = s["v"][0] if kind == "cortical" else s["v"]
         iA, iG = sA["R"] * (v_n - 0.0), sG["R"] * (v_n + 80.0)
         s = stepf(s, x["i"], sA["R"], sG["R"], x.get("ve"))
         if release_at == "state":
-            sA = synapse.release(sA, n + 1, synapse.AMPA, DT)
-            sG = synapse.release(sG, n + 1, synapse.GABAA, DT)
+            sA = synapse.release(sA, x["t1"], synapse.AMPA)
+            sG = synapse.release(sG, x["t1"], synapse.GABAA)
         v = s["v"][:, 0] if kind == "cortical" else s["v"]
         rec = dict(v=v, iA=iA, iG=iG)
         if "cai" in s:
