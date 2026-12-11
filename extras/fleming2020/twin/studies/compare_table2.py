@@ -24,7 +24,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from selftuning import OFF_FROM, PERIOD_S, FREQ_HZ, PW_MS, parse_label  # noqa: E402
+from selftuning import OFF_FROM, PERIOD_S, FREQ_HZ, PW_MS, paper_only_root, parse_label  # noqa: E402
 
 
 def load_log(path):
@@ -77,8 +77,9 @@ def main():
     ap.add_argument("--scenarios", nargs="*", default=["s1", "s2", "s3"])
     ap.add_argument("--low", type=float, default=0.218)
     ap.add_argument("--json")
+    ap.add_argument("--allow-code-root", action="store_true", help="accept a code-stage --root (after the paper-only freeze)")
     a = ap.parse_args()
-    sys.path.insert(0, os.path.abspath(a.root))
+    sys.path.insert(0, paper_only_root(a.root, a.allow_code_root))
     from adapters.scenarios import fleming2020_selftuning as fs
     rows = []
     for sid in a.scenarios:

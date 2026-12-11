@@ -40,6 +40,19 @@ FREQ_HZ, PW_MS = 130.0, 0.06
 OFF_FROM = {"s3": "s1"}
 
 
+def paper_only_root(root, allow_code=False):
+    """The controllers' checkout, refused when it is a code-stage branch or worktree: these runs are
+    the paper-only score for the self-tuning paper, so they must not use code-stage work."""
+    import subprocess
+    root = os.path.abspath(root)
+    branch = subprocess.run(["git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"],
+                            capture_output=True, text=True).stdout.strip()
+    if not allow_code and ("code" in branch.split("/")[-1].split("-") or os.path.basename(root).endswith("-code")):
+        raise SystemExit("refusing %s (branch %s): a code-stage checkout; the paper-only score needs the paper-only "
+                         "branch (--allow-code-root only after the paper-only results are frozen)" % (root, branch))
+    return root
+
+
 def level_at(sc, t):
     return [v for t0, v in sc.drive if t0 <= t + 1e-9][-1]
 
@@ -65,7 +78,7 @@ def runs_for(fs, scenarios, controllers, lows, seeds):
 
 
 def run(a):
-    sys.path.insert(0, os.path.abspath(a.root))
+    sys.path.insert(0, paper_only_root(a.root, a.allow_code_root))
     from adapters.interface import Observation
     from adapters.scenarios import fleming2020_selftuning as fs
     import jax
@@ -139,9 +152,9 @@ def parse_label(x):
     return sid, None if low == "-" else float(low), c, int(s)
 
 
-def score(root, out, window_s=None):
+def score(root, out, window_s=None, allow_code=False):
     """Per copy: MSE % of its DBS-off run and pulse power (uW), over [0, window_s) (all steps: None)."""
-    sys.path.insert(0, os.path.abspath(root))
+    sys.path.insert(0, paper_only_root(root, allow_code))
     from adapters.scenarios import fleming2020_selftuning as fs
     rows = []
     for path in sorted(glob.glob(os.path.join(out, "seeds*", "table.npz"))):
@@ -168,7 +181,7 @@ def score(root, out, window_s=None):
 
 
 def summary(a):
-    rows = score(a.root, a.out, a.window_s)
+    rows = score(a.root, a.out, a.window_s, a.allow_code_root)
     groups = sorted({(r["scenario"], -1.0 if r["low_nA"] is None else r["low_nA"], r["controller"]) for r in rows})
     print("scen  low nA   controller    seeds  MSE %% of off: mean  sd  [min, max]      power uW: mean  [min, max]")
     for sid, low, c in groups:
@@ -201,6 +214,8 @@ def main():
     s.add_argument("--out", required=True)
     s.add_argument("--window-s", type=float, help="score [0, window) only (default: every step)")
     s.add_argument("--json")
+    for p in (r, s):
+        p.add_argument("--allow-code-root", action="store_true", help="accept a code-stage --root (after the paper-only freeze)")
     a = ap.parse_args()
     run(a) if a.cmd == "run" else summary(a)
 
