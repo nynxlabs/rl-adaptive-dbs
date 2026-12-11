@@ -101,7 +101,7 @@ tiers:
   - id: extra_table2_logs
     name: "scenario 2 vs the stopped Table 2 run's NEURON logs (not pre-registered)"
     what: "twin float32, 8 seeds, 0.218 nA low drive, the selftuning branch's own controllers (off, self-tuning, P10, P40), scored over 0-64.3 s against NEURON seed 0's logs"
-    command: "twin/.venv/bin/python twin/studies/selftuning_s2.py --seeds 8 --low 0.218 --duration-s 64.3 --dtype f32; twin/.venv/bin/python twin/studies/compare_table2.py"
+    command: "twin/.venv/bin/python twin/studies/selftuning.py run --scenarios s2 --seeds 8 --low 0.218 --duration-s 64.3 --dtype f32; twin/.venv/bin/python twin/studies/compare_table2.py --scenarios s2"
     result: "NEURON vs twin mean [range]: MSE % self-tuning 31.7 vs 29.8 [27.4, 32.7], P10 47.2 vs 40.8 [37.3, 48.3], P40 34.1 vs 29.1 [26.3, 31.8]; power inside the twin's range except P10, 1 % above it (6.05 vs 5.63-5.99 uW). NEURON's DBS-off run reads above all 8 twin seeds in 0-10 s (0.080 vs 0.067-0.077 uV), which lifts its P10/P40 MSE %; one NEURON seed can't tell chance from bias"
     status: done
     pointers: ["extras/fleming2020/twin/studies/README.md"]

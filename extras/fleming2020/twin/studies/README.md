@@ -43,8 +43,9 @@ mean over the 5 s. NEURON column: the plant side's calibration (`extras/fleming2
 
 ## Scenario 2 against NEURON's Table 2 logs, dec 11 2026
 
-`selftuning_s2.py` (float32, 8 seeds, low drive 0.218 nA as Table 2 ran it, the selftuning branch's
-own controllers and scenario), scored by `compare_table2.py` against the NEURON Table 2 run's
+`selftuning.py run --scenarios s2 --low 0.218 --seeds 8 --duration-s 64.3` (float32, 8 seeds, low
+drive 0.218 nA as Table 2 ran it, the selftuning branch's own controllers and scenario; first run as `selftuning_s2.py`, which `selftuning.py` replaced with
+bitwise the same traces), scored by `compare_table2.py --scenarios s2` against the NEURON Table 2 run's
 partial logs (seed 0, read-only, stopped by Devin's call at ~70 s) over the window both cover,
 0-64.3 s. NEURON gives one value; the twin gives one per seed.
 
