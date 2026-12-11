@@ -184,13 +184,13 @@ def verdict(lo, hi, d):
     return "fail"
 
 
-def twin_sets(twin_dir, group="shared"):
-    """Per-condition metric dicts of one group of a twin.npz."""
+def twin_sets(twin_dir, group="shared", below=None):
+    """Per-condition metric dicts of one group of a twin.npz (seeds < ``below`` only, when given)."""
     z = np.load(os.path.join(twin_dir, "twin.npz"))
     out = {"OFF": [], "OL": [], "CL": []}
     for i, l in enumerate(z["labels"]):
         g, s, kind = l.split("/")
-        if g != group:
+        if g != group or (below is not None and int(s) >= below):
             continue
         d = np.concatenate([[0.0], z["lfp"][i]])
         spk = z["spk"][i].astype(np.int64)
@@ -203,11 +203,13 @@ def twin_sets(twin_dir, group="shared"):
     return out
 
 
-def neuron_sets(neuron_dir):
+def neuron_sets(neuron_dir, below=None):
     out = {"OFF": [], "OL": [], "CL": []}
     emu_worst = 0.0
     for path in sorted(glob.glob(os.path.join(neuron_dir, "*", "dbs.npz"))):
-        kind = os.path.basename(os.path.dirname(path)).split("-")[0]
+        kind, seed = os.path.basename(os.path.dirname(path)).split("-s")
+        if below is not None and int(seed) >= below:
+            continue
         d, bins, beta, amp, meta = neuron_metrics(path)
         emu_worst = max(emu_worst, meta["beta_emulation_max_rel"])
         if kind == "ol":
@@ -219,8 +221,11 @@ def neuron_sets(neuron_dir):
     return out
 
 
-def judge(tw, ref, label, js=None):
-    """The pre-registered test of ``tw`` against the reference ``ref`` (NEURON, or another twin set)."""
+def judge(tw, ref, label, js=None, interim=False):
+    """The pre-registered test of ``tw`` against the reference ``ref`` (NEURON, or another twin set).
+
+    ``interim``: the one look PARITY.md allows after seeds 0-7. It can only stop the runs, on a clear
+    failure (a primary metric's whole interval outside +-delta); it never declares a pass."""
     off_b = np.mean([m["B"] for m in ref["OFF"]]) if ref["OFF"] else np.nan
     rows = []
     for cond in ("OFF", "OL", "CL"):
@@ -241,16 +246,26 @@ def judge(tw, ref, label, js=None):
     prim = [r for r in rows if r["verdict"] != "report"]
     overall = "pass" if prim and all(r["verdict"] == "pass" for r in prim) else (
         "fail" if any(r["verdict"] == "fail" for r in prim) else "inconclusive")
-    print("step (c) %s: %s" % (label, overall))
+    if interim:
+        clear = [r for r in prim if r["ci90"][0] > r["delta"] or r["ci90"][1] < -r["delta"]]
+        for r in clear:
+            print("clear failure: %s %s CI90 [%+.3g, %+.3g] outside +-%.3g" % (
+                r["cond"], r["metric"], r["ci90"][0], r["ci90"][1], r["delta"]))
+        overall = "stop" if clear else "continue"
+        print("step (c) interim look %s: %s (no pass is declared at the interim look)" % (label, overall))
+    else:
+        print("step (c) %s: %s" % (label, overall))
     if js:
         with open(js, "w") as fh:
-            json.dump(dict(label=label, overall=overall, rows=rows), fh, indent=1)
+            json.dump(dict(label=label, overall=overall, interim=interim, rows=rows), fh, indent=1)
     return overall, rows
 
 
-def compare(twin_dir, neuron_dir, group="shared", js=None):
-    return judge(twin_sets(twin_dir, group), neuron_sets(neuron_dir),
-                 "%s (%s) vs NEURON" % (group, os.path.basename(twin_dir.rstrip("/"))), js)
+def compare(twin_dir, neuron_dir, group="shared", js=None, below=None):
+    tw, ref = twin_sets(twin_dir, group, below), neuron_sets(neuron_dir, below)
+    n = min(len(tw["CL"]), len(ref["CL"]), len(tw["OL"]), len(ref["OL"]))
+    label = "%s (%s) vs NEURON, %d seeds" % (group, os.path.basename(twin_dir.rstrip("/")), n)
+    return judge(tw, ref, label, js, interim=below is not None and below < 16)
 
 
 def main():
@@ -266,6 +281,7 @@ def main():
     c.add_argument("--neuron", required=True)
     c.add_argument("--group", default="shared")
     c.add_argument("--json")
+    c.add_argument("--interim-below", type=int, help="the interim look: seeds below this only (8), stop-on-clear-failure rule")
     r = sub.add_parser("compare-twin", help="one twin set against another (float32 vs float64, shared vs independent steady states)")
     r.add_argument("--twin", required=True)
     r.add_argument("--group", default="shared")
@@ -276,7 +292,7 @@ def main():
     if a.cmd == "twin":
         run_twin(a.out, a.dtype, a.seeds, a.indep)
     elif a.cmd == "compare":
-        compare(a.twin, a.neuron, a.group, a.json)
+        compare(a.twin, a.neuron, a.group, a.json, a.interim_below)
     else:
         judge(twin_sets(a.twin, a.group), twin_sets(a.ref, a.ref_group), "%s %s vs %s %s" % (
             os.path.basename(a.twin.rstrip("/")), a.group, os.path.basename(a.ref.rstrip("/")), a.ref_group), a.json)

@@ -569,7 +569,7 @@ entries:
     status: testing
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:369 (run_to_steady_state), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:469 (run_from_steady_state)"
-      - "replaces: extras/fleming2020/twin/parity/neuron_c_queue.sh:15-28 (NEURON seeds from steady-state-ss(s mod 5))"
+      - "replaces: extras/fleming2020/twin/parity/neuron_c_queue.sh:23-33 (NEURON seeds from steady-state-ss(s mod 5))"
       - "twin: extras/fleming2020/twin/parity/stats.py:53-71 (steady states for keys 1000-1004, then copies)"
       - "check: extras/fleming2020/twin/PARITY.md:31-43, :73-75"
     tested_on: {seeds: [0-15, 2000-2015], runs: ["twin/runs/twin-c/f64_indep_vs_shared.json"], tier: c,

@@ -70,6 +70,15 @@ whose interval contains 0 but crosses delta is *inconclusive* (more seeds needed
 whose interval excludes 0 and crosses delta is a *fail*. float32 is judged by the same rules.
 Secondary metrics never decide the verdict.
 
+**Interim look** (added dec 11 2026, before any step (c) NEURON run had finished; Devin's choice).
+The NEURON runs go in two jobs: seeds 0-7 (16 runs), then seeds 8-15. Between them we look once,
+running the same test on seeds 0-7 of both simulators
+(`stats.py compare ... --interim-below 8`), and only to stop early on a clear failure: a primary
+metric whose whole 90 % interval lies outside +-delta. The interim look never declares a pass, and
+an inconclusive metric there is expected with 8 seeds and changes nothing. Without a clear
+failure, seeds 8-15 run unchanged and the verdict comes from all 16 seeds as above. The look can
+only stop the experiment, never pass it, so it doesn't raise the chance of a false pass.
+
 Seeds share steady states (5 for 16 seeds) because each NEURON steady state costs ~25 min on a
 shared machine; by OFF the network has run 0.9 s past it, longer than the 0.1-0.4 s spike-train
 decorrelation we expect, and the twin-only check above tests the design.

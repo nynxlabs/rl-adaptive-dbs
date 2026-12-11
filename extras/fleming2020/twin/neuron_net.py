@@ -219,7 +219,9 @@ def dbs(out, seed, ss, controller, runtime_ms):
         data["call_t_s"] = np.asarray(c.get_sample_times(), float)
         data["meta"] = json.dumps({"seed": seed, "ss": ss, "controller": controller, "runtime_ms": runtime_ms,
                                    "t_restore": box["t0"], "t_end": h.t})
-        np.savez(os.path.join(out, "dbs.npz"), **data)
+        with open(os.path.join(out, "dbs.tmp.npz"), "wb") as fh:  # renamed whole: dbs.npz means the run finished
+            np.savez(fh, **data)
+        os.replace(os.path.join(out, "dbs.tmp.npz"), os.path.join(out, "dbs.npz"))
         shutil.rmtree(os.path.join(out, "output", "Controller_Simulations", "Amp", label, "STN_Pop"), ignore_errors=True)
         print("dbs: saved %s" % os.path.join(out, "dbs.npz"))
         sys.stdout.flush()
