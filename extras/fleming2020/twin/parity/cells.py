@@ -93,17 +93,17 @@ def simulate(meta, data, dbs_play="interp", release_at="state"):
         s, sA, sG = carry
         n = x["n"]
         t_n = n * DT
-        sA = synapse.deliver(sA, n, t_n, x["cA"], x["wA"], cd)
-        sG = synapse.deliver(sG, n, t_n, x["cG"], x["wG"], cd)
+        sA = synapse.deliver(sA, n, x["cA"], x["wA"], cd)
+        sG = synapse.deliver(sG, n, x["cG"], x["wG"], cd)
         if release_at == "cur":
-            sA = synapse.release(sA, t_n + DT / 2, synapse.AMPA)
-            sG = synapse.release(sG, t_n + DT / 2, synapse.GABAA)
+            sA = synapse.release(sA, n, synapse.AMPA, DT, 0.5)
+            sG = synapse.release(sG, n, synapse.GABAA, DT, 0.5)
         v_n = s["v"][0] if kind == "cortical" else s["v"]
         iA, iG = sA["R"] * (v_n - 0.0), sG["R"] * (v_n + 80.0)
         s = stepf(s, x["i"], sA["R"], sG["R"], x.get("ve"))
         if release_at == "state":
-            sA = synapse.release(sA, (n + 1) * DT, synapse.AMPA)
-            sG = synapse.release(sG, (n + 1) * DT, synapse.GABAA)
+            sA = synapse.release(sA, n + 1, synapse.AMPA, DT)
+            sG = synapse.release(sG, n + 1, synapse.GABAA, DT)
         v = s["v"][:, 0] if kind == "cortical" else s["v"]
         rec = dict(v=v, iA=iA, iG=iG)
         if "cai" in s:

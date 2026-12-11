@@ -44,29 +44,32 @@ def n_entrained(amp_mA):
     return np.interp(amp_mA, INTERP_MA, INTERP_ENTRAINED).astype(int)
 
 
-class PulsePlan:
-    """Unit pulse samples on the step grid for a run of ``runtime_ms`` after a ``ss_ms`` steady state.
+class PulseTrain:
+    """The script's segments, one per controller call, as unit pulses on the step grid.
 
-    ``unit[j]`` is 1 where the script's vector holds a pulse sample at time j*dt, ``seg[j]`` the
-    controller call whose amplitude it carries (-1: no segment). Call k happens once the model has
-    run to ``call_ms[k] - dt`` (``call_step[k]``) and sets the amplitude of segment k.
+    Call k happens once the model has run to ``call_ms(k) - dt`` (step ``call_step(k)``); its
+    amplitude fills segment k, from the next pulse time to call k+1, as the script's
+    ``updated_DBS_signal[window_start_index:...] = new_DBS_Signal_Segment`` does (it skips the
+    segment when the next pulse falls after call k+1). ``segment(k)`` returns (first step, unit
+    samples) or None, and must be called for k = 0, 1, 2, ... in order.
     """
 
-    def __init__(self, ss_ms=6000.0, runtime_ms=32000.0, dt=DT):
-        self.dt = dt
-        duration = ss_ms + runtime_ms + dt
-        self.call_ms = np.arange(ss_ms + WINDOW_MS + PERIOD_MS, duration, PERIOD_MS)
-        times = np.hstack(([0.0, ss_ms + 10], np.round(np.arange(ss_ms + 10 + dt, duration, dt), 2)))
-        nsamp = int(round(duration / dt)) + 2
-        self.unit = np.zeros(nsamp)
-        self.seg = np.full(nsamp, -1, dtype=np.int32)
-        nxt = self.call_ms[0]
-        for k in range(len(self.call_ms) - 1):
-            if nxt < self.call_ms[k + 1]:
-                sig, st, nxt = generate_dbs_signal(nxt, self.call_ms[k + 1], dt, 1.0, FREQ_HZ, PULSE_MS, 0)
-                i0 = int(np.where(times == st[0])[0][0])  # the script's window_start_index
-                j0 = int(round(times[i0] / dt))
-                self.unit[j0:j0 + len(sig)] = sig
-                self.seg[j0:j0 + len(sig)] = k
-        self.call_step = np.round((self.call_ms - dt) / dt).astype(np.int64)
-        self.ss_steps = int(round(ss_ms / dt))
+    def __init__(self, ss_ms=6000.0, dt=DT):
+        self.ss_ms, self.dt = ss_ms, dt
+        self.nxt = self.call_ms(0)
+        self.k = 0
+
+    def call_ms(self, k):
+        return self.ss_ms + WINDOW_MS + PERIOD_MS + PERIOD_MS * k
+
+    def call_step(self, k):
+        return int(round((self.call_ms(k) - self.dt) / self.dt))
+
+    def segment(self, k):
+        assert k == self.k, "segments go in order"
+        self.k += 1
+        stop = self.call_ms(k + 1)
+        if not self.nxt < stop:
+            return None
+        sig, times, self.nxt = generate_dbs_signal(self.nxt, stop, self.dt, 1.0, FREQ_HZ, PULSE_MS, 0)
+        return int(round(times[0] / self.dt)), sig

@@ -27,6 +27,7 @@ jax.config.update("jax_enable_x64", True)
 from fleming_twin import cable, network as net  # noqa: E402
 
 DT = 0.01
+KERNEL = "pallas" if "--pallas" in sys.argv else "xla"
 POPS = {"ctx_soma": "ctx_soma", "ctx_mid": "ctx_mid", "ctx_coll": "ctx_coll", "int": "int", "stn": "stn", "gpe": "gpe",
         "gpi": "gpi", "thal": "thal"}
 
@@ -81,7 +82,11 @@ def run_twin(z, tstop=None):
     topo = net.load()
     st = state_from_dump(z)
     x, _ = inputs(z, nsteps)
-    step = net.make_step(topo, 1, record_spikes=True, probe=5)
+    cs = None
+    if KERNEL == "pallas":
+        from fleming_twin import kernels
+        cs = kernels.cable_step
+    step = net.make_step(topo, 1, record_spikes=True, probe=5, cable_step=cs)
     run = jax.jit(lambda s, xs: jax.lax.scan(step, s, xs))
     xs = jax.tree.map(jnp.asarray, x)
     _, y = run(st, xs)
@@ -131,6 +136,7 @@ def main():
     ap.add_argument("neuron")
     ap.add_argument("--floor", nargs="*", default=[])
     ap.add_argument("--cpu", action="store_true")
+    ap.add_argument("--pallas", action="store_true", help="the GPU cable kernel (float64 matches the XLA step to rounding)")
     ap.add_argument("--json", default="")
     a = ap.parse_args()
     z = np.load(a.neuron)

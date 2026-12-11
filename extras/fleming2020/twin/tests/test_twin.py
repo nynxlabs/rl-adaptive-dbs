@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 nynxlabs LLC
+"""Fast checks of the twin's machinery (the parity against NEURON lives in parity/ and PARITY.md).
+
+    cd extras/fleming2020/twin && scruff --test .venv/bin/python -m pytest -q tests
+
+Needs the fetched upstream (connection files) one level up, in ../.upstream.
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import jax  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
+
+jax.config.update("jax_enable_x64", True)
+from fleming_twin import batch, cable, dbs, network  # noqa: E402
+
+UPSTREAM = os.path.isdir(network.UPSTREAM)
+needs_upstream = pytest.mark.skipif(not UPSTREAM, reason="upstream not fetched")
+GPU = jax.default_backend() == "gpu"
+
+
+def _state_diff(a, b):
+    d = jax.tree.map(lambda x, y: float(np.max(np.abs(np.asarray(x, float) - np.asarray(y, float)))) if np.size(x) else 0.0, a, b)
+    return max(jax.tree.leaves(d))
+
+
+@needs_upstream
+def test_chunking_and_packing_do_not_change_the_run():
+    """Noise is drawn by absolute time, so cutting a run into other chunks gives the same run; the
+    packed scan carry is a pure re-layout. 5600 steps cross SynNoise's onset at step 5000."""
+    keys = batch.seed_keys([0, 1])
+    runs = []
+    for plan, pack in (([2000, 2000, 1600], True), ([1500, 3000, 1100], True), ([2000, 2000, 1600], False)):
+        batch.PACK = pack
+        t = batch.Twin(keys, kernel="xla")
+        for L in plan:
+            t.run(L)
+        runs.append((jax.device_get(t.state), t.lfp_series(1, 113), t.spike_counts(0, 112)))
+    batch.PACK = True
+    for other in runs[1:]:
+        assert _state_diff(runs[0][0], other[0]) == 0.0
+        assert np.array_equal(runs[0][1], other[1]) and np.array_equal(runs[0][2], other[2])
+    assert np.abs(runs[0][1][0] - runs[0][1][1]).max() > 0  # the copies' noise differs
+
+
+@needs_upstream
+def test_float32_step_keeps_float32():
+    """A NumPy float64 scalar anywhere in the step promotes float32 state (it did, twice)."""
+    B, dt = 2, jnp.float32
+    st = network.init_state(B, dt)
+    step = network.make_step(network.load(), B, dt)
+    x = dict(ctx_noise=jnp.zeros((B, 100), dt), int_noise=jnp.zeros((B, 100), dt), syn_noise=jnp.zeros((3, B, 100), dt),
+             is_mid=jnp.zeros((B,), dt), gpe_dbs=jnp.zeros((B, 100), dt), ctx_bias=jnp.zeros((B,), dt))
+    out, y = jax.eval_shape(step, st, x)
+    bad = [jax.tree_util.keystr(k) for (k, a), b in zip(jax.tree_util.tree_leaves_with_path(st), jax.tree.leaves(out))
+           if a.dtype != b.dtype]
+    assert not bad
+    assert y["lfp"].dtype == dt
+
+
+def _script_stream(plain, ncalls):
+    """The script's STN_LFP as it builds it: a 0.0 placeholder, then per call the samples recorded since
+    the previous one and a copy of the last (PyNN's padding)."""
+    out = [0.0]
+    a = 1
+    for k in range(ncalls):
+        b = batch.FIRST if k == 0 else a + batch.PER_CALL
+        out += list(plain[a:b]) + [plain[b - 1]]
+        a = b
+    return np.asarray(out)
+
+
+def test_script_stream_index_matches_the_scripts_stream():
+    plain = np.arange(20000, dtype=float) * 1.0 + 0.5
+    plain[0] = 0.0
+    for k in (0, 1, 2, 5, 97, 98, 99, 150):
+        s = _script_stream(plain, k + 1)
+        assert np.array_equal(plain[batch.script_stream_index(k)], s[-batch.WINDOW_SAMPLES:])
+
+
+def test_pulse_train_segments_follow_the_script():
+    """Segments start at the next pulse time after each call and end before the next call; the
+    unit pulses are the script's generate_DBS_Signal at amplitude 1."""
+    tr = dbs.PulseTrain(6000.0, 0.01)
+    assert tr.call_step(0) == 801999
+    nxt = tr.call_ms(0)
+    for k in range(30):
+        seg = tr.segment(k)
+        if seg is None:
+            continue
+        j0, u = seg
+        sig, times, nxt2 = dbs.generate_dbs_signal(nxt, tr.call_ms(k + 1), 0.01, 1.0, 130.0, 0.06, 0)
+        assert j0 == int(round(nxt / 0.01)) and np.array_equal(u, sig)
+        assert j0 > tr.call_step(k) and j0 + len(u) - 1 <= tr.call_step(k + 1)
+        assert u[-1] == 0.0
+        nxt = nxt2
+    # pulse onsets are 1/130 s apart across segments
+    tr = dbs.PulseTrain(6000.0, 0.01)
+    on = []
+    for k in range(20):
+        seg = tr.segment(k)
+        if seg:
+            j0, u = seg
+            on += list(j0 + np.flatnonzero(np.diff(np.concatenate([[0], u])) > 0))
+    gaps = np.diff(on) * 0.01
+    assert np.all(np.abs(gaps - 1000 / 130) < 0.011)
+
+
+@pytest.mark.skipif(not GPU, reason="the Pallas kernel needs a GPU")
+@pytest.mark.parametrize("lanes", [100, 300])
+def test_pallas_cable_step_matches_xla(lanes):
+    from fleming_twin import kernels
+    rng = np.random.default_rng(1)
+    s = cable.init(-65.0, -68.0, lanes, jnp.float64)
+    s = {k: v + jnp.asarray(rng.normal(0, 5 if k == "v" else 0.01, v.shape)) for k, v in s.items()}
+    i_s = jnp.asarray(rng.normal(0.2, 0.1, lanes)); gA = jnp.asarray(rng.uniform(0, 0.01, lanes))
+    gG = jnp.asarray(rng.uniform(0, 0.01, lanes)); ve = jnp.asarray(rng.normal(0, 20, (11, lanes)))
+    a = jax.jit(lambda s: cable.step(s, i_s, gA, gG, ve, 0.01))
+    b = jax.jit(lambda s: kernels.cable_step(s, i_s, gA, gG, ve, 0.01))
+    sa, sb = s, s
+    for _ in range(50):
+        sa, sb = a(sa), b(sb)
+    assert max(float(jnp.max(jnp.abs(sa[k] - sb[k]))) for k in sa) < 1e-9

@@ -12,6 +12,9 @@ a handful of numbers per cell; no per-spike kernels.
 NEURON fixed-step timing (as measured against the authors' model in the cell checks): events
 whose time is <= t_n + dt/2 are delivered before step n; ``SOLVE release`` runs in the state
 update at t_{n+1}; the current during step n is R(t_n) * (v_n - Erev).
+
+Times are kept as whole steps (``tlast`` is the step of the last switch), so the elapsed time is
+exact in float32 too, however long the run.
 """
 from __future__ import annotations
 
@@ -34,29 +37,31 @@ CDUR_MS = 0.3
 
 def init(shape, dtype=jnp.float64):
     z = jnp.zeros(shape, dtype)
-    return dict(on=jnp.zeros(shape, bool), tlast=z, R0=z, gmax=z, R=z, off=jnp.full(shape, -1, jnp.int32))
+    return dict(on=jnp.zeros(shape, bool), tlast=jnp.zeros(shape, jnp.int32), R0=z, gmax=z, R=z,
+                off=jnp.full(shape, -1, jnp.int32))
 
 
-def deliver(s, n, t_n, count, weight, cdur_steps):
+def deliver(s, n, count, weight, cdur_steps):
     """Events at step n: the pending end of pulse, then `count` arriving spikes (the first one's
     weight in `weight`)."""
     off_now = s["on"] & (s["off"] == n)
     on = s["on"] & ~off_now
-    tlast = jnp.where(off_now, t_n, s["tlast"])
+    n = jnp.asarray(n, jnp.int32)
+    tlast = jnp.where(off_now, n, s["tlast"])
     R0 = jnp.where(off_now, s["R"], s["R0"])
     gmax = jnp.where(off_now, 0.0, s["gmax"])
     arrive = count > 0
     turn_on = arrive & ~on
-    tlast = jnp.where(turn_on, t_n, tlast)
+    tlast = jnp.where(turn_on, n, tlast)
     R0 = jnp.where(turn_on, s["R"], R0)
     gmax = jnp.where(turn_on, weight, gmax)
-    off = jnp.where(arrive, (n + cdur_steps).astype(s["off"].dtype), s["off"])
+    off = jnp.where(arrive, n + cdur_steps, s["off"])
     return dict(on=on | arrive, tlast=tlast, R0=R0, gmax=gmax, R=s["R"], off=off)
 
 
-def release(s, t, kin):
-    """The mod file's PROCEDURE release(), at time t."""
-    el = t - s["tlast"]
+def release(s, n, kin, dt, offset=0.0):
+    """The mod file's PROCEDURE release(), at step n (+ ``offset`` steps)."""
+    el = ((jnp.asarray(n, jnp.int32) - s["tlast"]).astype(s["R"].dtype) + offset) * dt
     e_on = EXPTABLE(-el / kin["Rtau"])["e"]
     e_off = EXPTABLE(-kin["Beta"] * el)["e"]
     ginf = s["gmax"] * kin["Rinf"]

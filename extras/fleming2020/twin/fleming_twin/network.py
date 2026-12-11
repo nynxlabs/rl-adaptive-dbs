@@ -172,12 +172,14 @@ def synnoise_amp(t):
     return p["f0"] + 0.5 * (p["f1"] - p["f0"]) * (jnp.tanh((t - p["torn"]) / (p["r"] / 3) - 3) + 1)
 
 
-def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=False, probe=0):
+def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=False, probe=0, cable_step=None):
     """step(state, x) -> (state, y). ``x`` per step: ``ctx_noise``/``int_noise`` (B, N) nA,
     ``syn_noise`` (3, B, N) nA (cortex, interneurons, thalamus; zero outside 50-250 ms),
     ``is_mid`` (B,) mA at t_n + dt/2 on the collaterals (cathodic < 0), ``gpe_dbs`` (B, N) nA,
-    ``ctx_bias`` (B,) nA."""
+    ``ctx_bias`` (B,) nA. ``cable_step``: the cortical cable's step (default ``cable.step`` with
+    ``solve``; ``kernels.cable_step`` on a GPU)."""
     solve = solve or cable.thomas
+    cable_step = cable_step or (lambda *a: cable.step(*a, solve=solve))
     f = lambda a: jnp.asarray(a, dtype)
     proj = topo.proj
     by_target = {}
@@ -198,7 +200,6 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
 
     def step(st, x):
         n = st["n"]
-        t_n = n.astype(dtype) * DT
         # 1. spikes at t_n
         vals = _somas(st, B)
         spk, flag = {}, {}
@@ -216,7 +217,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         syn = {}
         for key, s in st["syn"].items():
             if key not in by_target:
-                syn[key] = synapse.deliver(s, n, t_n, jnp.zeros((B, N), dtype), jnp.zeros((B, N), dtype), cd)
+                syn[key] = synapse.deliver(s, n, jnp.zeros((B, N), dtype), jnp.zeros((B, N), dtype), cd)
                 continue
             arr = []
             for name in by_target[key]:
@@ -230,7 +231,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
             cnt = jnp.sum(arr, axis=2).astype(dtype)
             first = jnp.argmax(arr, axis=2)  # an idle synapse turns on with the first spike's weight
             w = jnp.take_along_axis(jnp.broadcast_to(fan[key]["w"][None], arr.shape), first[..., None], axis=2)[..., 0]
-            syn[key] = synapse.deliver(s, n, t_n, cnt, w, cd)
+            syn[key] = synapse.deliver(s, n, cnt, w, cd)
         R = {k: s["R"] for k, s in syn.items()}
         zero = jnp.zeros((B, N), dtype)
         gA = lambda p: R.get((p, "A"), zero)
@@ -240,8 +241,8 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         sn = x["syn_noise"]
         i_ctx = x["ctx_bias"][:, None] + x["ctx_noise"] + sn[0]
         ve = x["is_mid"][None, :, None] * rx[:, None, :] * 1e6  # (11, B, N) mV
-        new["ctx"] = cable.step(st["ctx"], i_ctx.reshape(-1), gA("ctx").reshape(-1), gG("ctx").reshape(-1),
-                                ve.reshape(ve.shape[0], -1), DT, solve=solve)
+        new["ctx"] = cable_step(st["ctx"], i_ctx.reshape(-1), gA("ctx").reshape(-1), gG("ctx").reshape(-1),
+                                ve.reshape(ve.shape[0], -1), DT)
         inj = {"int": BIAS_NA["int"] + x["int_noise"] + sn[1], "stn": jnp.full((B, N), BIAS_NA["stn"], dtype),
                "gpe": BIAS_NA["gpe"] + x["gpe_dbs"], "gpi": jnp.full((B, N), BIAS_NA["gpi"], dtype),
                "thal": BIAS_NA["thal"] + sn[2]}
@@ -252,8 +253,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         i_syn = gA("stn") * (v_stn - cells.E_AMPA) + gG("stn") * (v_stn - cells.E_GABAA)
         lfp = i_syn @ lfp_w
         # 4. synapses at t_{n+1}
-        t1 = (n + 1).astype(dtype) * DT
-        syn = {k: synapse.release(s, t1, kins[k[1]]) for k, s in syn.items()}
+        syn = {k: synapse.release(s, n + 1, kins[k[1]], DT) for k, s in syn.items()}
         out = dict(new, syn=syn, flag=flag, hist=hist, str_ptr=str_ptr, n=n + 1)
         y = {"lfp": lfp, "spk": {k: spk[k] for k in ("ctx_soma", "int", "stn", "gpe", "gpi", "thal")}}
         if record_spikes:

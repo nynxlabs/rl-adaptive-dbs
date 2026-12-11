@@ -61,14 +61,15 @@ def vtrap(x, y):
 
 
 def cnexp(x, x_inf, tau, dt):
-    """NMODL cnexp for x' = (x_inf - x)/tau."""
-    return x + (1.0 - jnp.exp(-dt / tau)) * (x_inf - x)
+    """NMODL cnexp for x' = (x_inf - x)/tau. NEURON computes 1 - exp(-dt/tau); -expm1 is the same
+    number in float64 (to rounding) and keeps the slow gates (tau up to 1500 ms) exact in float32."""
+    return x + (-jnp.expm1(-dt / tau)) * (x_inf - x)
 
 
 def cnexp_ab(x, a, b, dt):
     """NMODL cnexp for x' = a(1-x) - b x."""
     s = a + b
-    return x + (1.0 - jnp.exp(-dt * s)) * (a / s - x)
+    return x + (-jnp.expm1(-dt * s)) * (a / s - x)
 
 
 # -- Pospischil 2008 cortical pyramidal soma (Cortical_Soma_I_*.mod) and interneuron (Interneuron_I_*.mod)
@@ -137,8 +138,8 @@ CELSIUS = 6.3         # NEURON's default; neither the authors' scripts nor PyNN 
 T_ABS = 273 + CELSIUS - 9.5
 NAI, NAO, KI, KO, CAO = 10.0, 108.0, 105.0, 3.0, 2.0   # the classes' h("nai0_na_ion = 10") etc.
 CAI0 = 5e-6
-E_NA_HH = -(R_GAS * T_ABS) / FARADAY * np.log(NAI / NAO) * 1000
-E_K_HH = (R_GAS * T_ABS) / FARADAY * np.log(KO / KI) * 1000
+E_NA_HH = float(-(R_GAS * T_ABS) / FARADAY * np.log(NAI / NAO) * 1000)  # Python floats: NumPy scalars would promote float32
+E_K_HH = float((R_GAS * T_ABS) / FARADAY * np.log(KO / KI) * 1000)
 
 
 def e_ca(cai):

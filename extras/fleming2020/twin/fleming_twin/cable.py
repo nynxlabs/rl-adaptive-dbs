@@ -109,7 +109,7 @@ def _consts(dtype, dt):
     cu[:-1] = k[:-1] * g.G     # coupling to node i+1
     f = lambda x: jnp.asarray(x, dtype)[:, None]
     return dict(cfac=f(1e-3 * g.cm / dt), cl=f(cl), cu=f(cu), gl=f(g.gl), gna=f(g.gna), gkv=f(g.gkv), gkd=f(g.gkd),
-                k_soma=1e2 / g.area[g.soma])
+                k_soma=float(1e2 / g.area[g.soma]))
 
 
 def thomas(lower, diag, upper, rhs):
@@ -132,6 +132,16 @@ def thomas(lower, diag, upper, rhs):
     return xs
 
 
+def soma_current(s):
+    """Pospischil soma: ionic current density (mA/cm2) and its conductance at v_n (lanes,)."""
+    vs, P = s["v"][0], SOMA_G
+    sgna = P["gna"] * s["sm"] ** 3 * s["sh"]
+    sgk = P["gk"] * s["sn"] ** 4
+    sgm = P["gm"] * s["sp"]
+    si = P["gl"] * (vs - P["el"]) + sgna * (vs - P["ena"]) + (sgk + sgm) * (vs - P["ek"])
+    return si, P["gl"] + sgna + sgk + sgm
+
+
 def currents(s, c):
     """Ionic current density (mA/cm2) and its conductance at v_n for every node."""
     v = s["v"]
@@ -141,14 +151,8 @@ def currents(s, c):
     i = c["gl"] * (v - mech.AXON_EL) + gna * (v - mech.AXON_ENA) + (gkv + gkd) * (v - mech.AXON_EK)
     g = c["gl"] + gna + gkv + gkd
     # the soma node carries the Pospischil channels instead
-    vs, P = v[0], SOMA_G
-    sgna = P["gna"] * s["sm"] ** 3 * s["sh"]
-    sgk = P["gk"] * s["sn"] ** 4
-    sgm = P["gm"] * s["sp"]
-    si = P["gl"] * (vs - P["el"]) + sgna * (vs - P["ena"]) + (sgk + sgm) * (vs - P["ek"])
-    i = i.at[0].set(si)
-    g = g.at[0].set(P["gl"] + sgna + sgk + sgm)
-    return i, g
+    si, sg = soma_current(s)
+    return i.at[0].set(si), g.at[0].set(sg)
 
 
 def step(s, i_soma_nA, gA, gG, ve_coll, dt, solve=thomas):
@@ -167,7 +171,7 @@ def step(s, i_soma_nA, gA, gG, ve_coll, dt, solve=thomas):
     dvi_up = jnp.zeros_like(v).at[1:].set(vi[:-1] - vi[1:])   # v_{i-1} - v_i
     rhs = -i_ion + c["cu"] * dvi_dn + c["cl"] * dvi_up
     diag = c["cfac"] + g_ion + c["cl"] + c["cu"]
-    dv = solve(-c["cl"] * jnp.ones_like(v), diag, -c["cu"] * jnp.ones_like(v), rhs)
+    dv = solve(jnp.broadcast_to(-c["cl"], v.shape), diag, jnp.broadcast_to(-c["cu"], v.shape), rhs)
     vn = v + dv
     return gates(s, vn, dt)
 
@@ -177,8 +181,11 @@ def gates(s, vn, dt):
     out = dict(v=vn, m=mech.cnexp(s["m"], na["m_inf"], na["tau_m"], dt), h=mech.cnexp(s["h"], na["h_inf"], na["tau_h"], dt),
                n=mech.cnexp(s["n"], kv["n_inf"], kv["tau_n"], dt), mk=mech.cnexp(s["mk"], kd["m_inf"], mech.KD_TAU_M, dt),
                hk=mech.cnexp(s["hk"], kd["h_inf"], mech.KD_TAU_H, dt))
-    vs = vn[0]
-    na_s, k_s, m_s = mech.POSP_NA(vs), mech.POSP_K(vs), mech.POSP_M(vs)
-    out.update(sm=mech.cnexp_ab(s["sm"], na_s["am"], na_s["bm"], dt), sh=mech.cnexp_ab(s["sh"], na_s["ah"], na_s["bh"], dt),
-               sn=mech.cnexp_ab(s["sn"], k_s["an"], k_s["bn"], dt), sp=mech.cnexp(s["sp"], m_s["p_inf"], m_s["tau_p"], dt))
+    out.update(soma_gates(s, vn[0], dt))
     return out
+
+
+def soma_gates(s, vs, dt):
+    na_s, k_s, m_s = mech.POSP_NA(vs), mech.POSP_K(vs), mech.POSP_M(vs)
+    return dict(sm=mech.cnexp_ab(s["sm"], na_s["am"], na_s["bm"], dt), sh=mech.cnexp_ab(s["sh"], na_s["ah"], na_s["bh"], dt),
+                sn=mech.cnexp_ab(s["sn"], k_s["an"], k_s["bn"], dt), sp=mech.cnexp(s["sp"], m_s["p_inf"], m_s["tau_p"], dt))

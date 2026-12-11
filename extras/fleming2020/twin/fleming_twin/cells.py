@@ -102,7 +102,7 @@ def _cai_step(cai, ica, A, P, dt):
     """cai' = caGain*(-ica*area*1e-11/(2*FARADAY*vol) - kca*cai), cnexp (linear in cai)."""
     src = P["caGain"] * (-ica * A * 1e-11 / (2 * mech.FARADAY * P["vol"]))
     B = -P["caGain"] * P["kca"]
-    return cai + (1.0 - jnp.exp(dt * B)) * (-src / B - cai)
+    return cai + (-math.expm1(dt * B)) * (-src / B - cai)  # dt * B is a constant
 
 
 # -- GPe / GPi (Terman 2002) -----------------------------------------------------------------------------

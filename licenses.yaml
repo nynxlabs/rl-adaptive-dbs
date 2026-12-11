@@ -354,6 +354,15 @@ components:
     source: https://numpy.org
     credit: NumPy developers
 
+  - id: dep.jax
+    name: "JAX 0.12.1 with the CUDA 12 plugin (extras/fleming2020/twin only: the GPU twin of the Fleming 2020 circuit)"
+    kind: library
+    mode: linked
+    license: Apache-2.0
+    source: https://github.com/jax-ml/jax
+    credit: The JAX authors
+    note: "Installed by uv into the twin's own environment (extras/fleming2020/twin/pyproject.toml); not redistributed. jax[cuda12] pulls in jaxlib, ml_dtypes, opt_einsum (Apache-2.0 / MIT) and NVIDIA's CUDA runtime wheels (nvidia-*-cu12, NVIDIA's own license), which stay in that environment."
+
   - id: dep.torch
     name: PyTorch (optional `rl` extra, for the RL controllers)
     kind: library
