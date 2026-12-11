@@ -371,3 +371,17 @@ def test_script_output_is_streamed_with_timestamps_and_killed_on_timeout(tmp_pat
         runner._run_script("hang", tmp_path, 0, {}, log, timeout_s=1.0)
     text = log.read_text()
     assert "step one" in text and "runner: killed (timeout after" in text  # unbuffered: progress before the kill survives
+
+
+def test_a_resumed_stepper_skips_the_calls_done_then_steps_every_call():
+    import stepper  # noqa: PLC0415
+
+    st = stepper.Stepper.__new__(stepper.Stepper)   # no pipes or NEURON: only the loop hooks
+    st._resume, st.resumed_k, st._resume_loaded = {"dir": "x"}, 2, False
+    loaded = []
+    st.resume_loop = loaded.append
+    assert [st.skip_call(i, {"i": i}) for i in range(6)] == [True, True, True, False, False, False]
+    assert loaded == [{"i": 3}]          # the state goes back once, before the first new call
+    fresh = stepper.Stepper.__new__(stepper.Stepper)
+    fresh._resume, fresh._resume_loaded = None, False
+    assert not any(fresh.skip_call(i, {}) for i in range(3))

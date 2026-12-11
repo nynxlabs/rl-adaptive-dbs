@@ -243,6 +243,7 @@ class Stepper:
         self._ckpt_dir = None    # where to save a checkpoint at the end of this call (a cmd asked)
         self._resume = None      # the checkpoint this run continues from (runner.py step --resume)
         self.resumed_k = None
+        self._resume_loaded = False  # resume_loop has run (then every later call runs as usual)
         resume_dir = os.environ.get("FLEMING_RESUME_DIR")
         if resume_dir:
             if not bounded:
@@ -370,13 +371,14 @@ class Stepper:
     def skip_call(self, index: int, g: dict) -> bool:
         """At the top of the script's loop: True for the calls a resumed run already made. Before
         the first call after the checkpoint, puts the run's state back (``resume_loop``)."""
-        if self._resume is None:
+        if self._resume is None or self._resume_loaded:
             return False
         if index <= self.resumed_k:
             return True
         if index != self.resumed_k + 1:
             self.fail("resumed at call %d, expected %d" % (index, self.resumed_k + 1))
         self.resume_loop(g)
+        self._resume_loaded = True
         return False
 
     def end_of_call(self, index: int, g: dict) -> None:
