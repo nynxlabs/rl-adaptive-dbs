@@ -2,7 +2,7 @@
 # Step (c) NEURON runs for seeds FIRST..LAST as ONE job in scruff's normal queue, SCRUFF_MEM_SLOTS runs
 # at a time (each run whole, ~2 h here). PARITY.md splits the 16 seeds into two jobs, 0-7 then 8-15,
 # with one interim look between them. Start each detached (from extras/fleming2020):
-#   scruff --bg --mem-bound=3 --priority low --time-limit 30h -n fleming-c-neuron-a \
+#   scruff --bg --mem-bound=3 --priority low --time-limit 40h -n fleming-c-neuron-a \
 #     bash twin/parity/neuron_c_queue.sh <out-root> 0 7
 #
 # Pauses: scruff freezes the job's cgroup for dev work. Nothing in the run reads the wall clock (the
