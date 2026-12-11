@@ -50,7 +50,8 @@ def spikes_from(v, thr):
     return np.flatnonzero(on[:-1]) * DT  # NEURON checks v_n at the start of step n < N
 
 
-def simulate(meta, data, dbs_play="interp", release_at="state"):
+def simulate(meta, data, dbs_play="interp", release_at="state", dtype=jnp.float64):
+    """``dtype`` sets the state and current precision; event times stay float64, as in the network twin."""
     kind, tstop = meta["kind"], meta["tstop"]
     N = int(round(tstop / DT))
     tmid = (np.arange(N) + 0.5) * DT
@@ -78,20 +79,20 @@ def simulate(meta, data, dbs_play="interp", release_at="state"):
         tacc[k + 1] = (tacc[k] + 0.5 * DT) + 0.5 * DT
     cd = int(round(synapse.CDUR_MS / DT))
     if kind == "cortical":
-        s0 = cable.init(-68.0, -68.0, 1)
+        s0 = cable.init(-68.0, -68.0, 1, dtype)
         stepf = lambda s, i, gA, gG, ve_n: cable.step(s, i, gA, gG, ve_n, DT)
     else:
         init, f = {"interneuron": (cells.interneuron_init, cells.interneuron_step), "stn": (cells.stn_init, cells.stn_step),
                    "gpe": (cells.gp_init, cells.gp_step), "gpi": (cells.gp_init, cells.gp_step),
                    "thalamic": (cells.thalamic_init, cells.thalamic_step)}[kind]
-        s0 = init(jnp.full((1,), -68.0))
+        s0 = init(jnp.full((1,), -68.0, dtype))
         stepf = lambda s, i, gA, gG, ve_n: f(s, i, gA, gG, DT)
-    sA, sG = synapse.init((1,)), synapse.init((1,))
-    xs = dict(n=jnp.arange(N), i=jnp.asarray(i_inj)[:, None], tA=jnp.asarray(ev["AMPA"][0])[:, None],
-              wA=jnp.asarray(ev["AMPA"][1])[:, None], tG=jnp.asarray(ev["GABAa"][0])[:, None],
-              wG=jnp.asarray(ev["GABAa"][1])[:, None], t0=jnp.asarray(tacc[:-1]), t1=jnp.asarray(tacc[1:]))
+    sA, sG = synapse.init((1,), dtype), synapse.init((1,), dtype)
+    xs = dict(n=jnp.arange(N), i=jnp.asarray(i_inj, dtype)[:, None], tA=jnp.asarray(ev["AMPA"][0])[:, None],
+              wA=jnp.asarray(ev["AMPA"][1], dtype)[:, None], tG=jnp.asarray(ev["GABAa"][0])[:, None],
+              wG=jnp.asarray(ev["GABAa"][1], dtype)[:, None], t0=jnp.asarray(tacc[:-1]), t1=jnp.asarray(tacc[1:]))
     if ve is not None:
-        xs["ve"] = jnp.asarray(ve)[:, :, None]
+        xs["ve"] = jnp.asarray(ve, dtype)[:, :, None]
 
     def body(carry, x):
         s, sA, sG = carry
@@ -156,7 +157,8 @@ def compare(path, **kw):
         mine = spikes_from(tw["v"][:, col], thr)
         ref = data[key]
         same = len(mine) == len(ref) and (len(ref) == 0 or np.max(np.abs(mine - ref)) < DT / 2)
-        spk[src] = (int(len(ref)), int(len(mine)), bool(same))
+        shift = float(np.max(np.abs(mine - ref))) if len(mine) == len(ref) and len(ref) else None
+        spk[src] = (int(len(ref)), int(len(mine)), bool(same), shift)
     return meta, rows, spk
 
 
@@ -167,15 +169,18 @@ def main():
     ap.add_argument("--release", default="state", choices=["state", "cur"])
     ap.add_argument("--only", default="")
     ap.add_argument("--json", default="")
+    ap.add_argument("--dtype", default="f64", choices=["f64", "f32"])
     a = ap.parse_args()
+    dt = jnp.float64 if a.dtype == "f64" else jnp.float32
     report = {}
     for f in sorted(os.listdir(a.dir)):
         if not f.endswith(".npz") or (a.only and a.only not in f):
             continue
-        meta, rows, spk = compare(os.path.join(a.dir, f), dbs_play=a.dbs_play, release_at=a.release)
+        meta, rows, spk = compare(os.path.join(a.dir, f), dbs_play=a.dbs_play, release_at=a.release, dtype=dt)
         worst = max(r[1] for r in rows if not r[0].endswith("_i") and r[0] != "cai(rel)")
         print("%-28s max|dv| %.3g mV  " % (f[:-4], worst) + "  ".join("%s %.2g" % r for r in rows) +
-              "  spikes " + " ".join("%s %d/%d %s" % (k, a_, b_, "ok" if s else "DIFF") for k, (a_, b_, s) in spk.items()))
+              "  spikes " + " ".join("%s %d/%d %s" % (k, a_, b_, ("ok" if s else "DIFF") + ("" if sh is None else " (max shift %.2g ms)" % sh))
+                                    for k, (a_, b_, s, sh) in spk.items()))
         report[f[:-4]] = {"rows": rows, "spikes": {k: list(v) for k, v in spk.items()}}
     if a.json:
         with open(a.json, "w") as fh:

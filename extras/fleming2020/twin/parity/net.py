@@ -4,7 +4,7 @@
 
     twin/.venv/bin/python twin/parity/net.py <neuron net.npz> [--floor other.npz ...] [--cpu] [--json out]
 
-Replays a ``neuron_net.py net`` run in the twin (float64): NEURON's initial state, its SynNoise
+Replays a ``neuron_net.py net`` run in the twin (float64, or float32 with ``--f32``): NEURON's initial state, its SynNoise
 draws and NoisyCurrentSource amplitudes, the authors' connections. Reports the divergence time
 (first unmatched spike) against NEURON, and between NEURON runs (the chaos floor).
 """
@@ -28,26 +28,27 @@ from fleming_twin import cable, network as net  # noqa: E402
 
 DT = 0.01
 KERNEL = "pallas" if "--pallas" in sys.argv else "xla"
+DTYPE = jnp.float32 if "--f32" in sys.argv else jnp.float64  # state and currents; event times stay float64
 POPS = {"ctx_soma": "ctx_soma", "ctx_mid": "ctx_mid", "ctx_coll": "ctx_coll", "int": "int", "stn": "stn", "gpe": "gpe",
         "gpi": "gpi", "thal": "thal"}
 
 
 def state_from_dump(z, B=1):
-    st = net.init_state(B)
+    st = net.init_state(B, DTYPE)
     ctx = dict(st["ctx"])
     for k in ("v", "m", "h", "n", "mk", "hk"):
         a = z["ctx_" + k].T  # (137, 100)
         if k != "v":  # mechanisms absent on some nodes (soma; K channels on myelin): keep the twin's value there
             a = np.where(np.isnan(a), np.asarray(ctx[k]), a)
-        ctx[k] = jnp.asarray(a)
+        ctx[k] = jnp.asarray(a, DTYPE)
     for k in ("sm", "sh", "sn", "sp"):
-        ctx[k] = jnp.asarray(z["ctx_" + k])
+        ctx[k] = jnp.asarray(z["ctx_" + k], DTYPE)
     st["ctx"] = ctx
     for pop, fields in (("int", "v m h n"), ("stn", "v m h n p q c d1 d2 a b r cai"), ("gpe", "v m h n p q r cai"),
                         ("gpi", "v m h n p q r cai"), ("thal", "v h r")):
         s = dict(st[pop])
         for f in fields.split():
-            s[f] = jnp.asarray(z["%s_%s" % (pop, f)])[None, :]
+            s[f] = jnp.asarray(z["%s_%s" % (pop, f)], DTYPE)[None, :]
         st[pop] = s
     # thalamic m_inf / p_inf: the INITIAL table values at the init voltage (-65 mV), as twin init computes them
     return st
@@ -86,9 +87,9 @@ def run_twin(z, tstop=None):
     if KERNEL == "pallas":
         from fleming_twin import kernels
         cs = kernels.cable_step
-    step = net.make_step(topo, 1, record_spikes=True, probe=5, cable_step=cs)
+    step = net.make_step(topo, 1, DTYPE, record_spikes=True, probe=5, cable_step=cs)
     run = jax.jit(lambda s, xs: jax.lax.scan(step, s, xs))
-    xs = jax.tree.map(jnp.asarray, x)
+    xs = jax.tree.map(lambda a: jnp.asarray(a, DTYPE), x)
     _, y = run(st, xs)
     return jax.tree.map(np.asarray, y), nsteps
 
@@ -137,12 +138,13 @@ def main():
     ap.add_argument("--floor", nargs="*", default=[])
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--pallas", action="store_true", help="the GPU cable kernel (float64 matches the XLA step to rounding)")
+    ap.add_argument("--f32", action="store_true", help="run the twin in float32")
     ap.add_argument("--json", default="")
     a = ap.parse_args()
     z = np.load(a.neuron)
     meta = json.loads(str(z["meta"]))
     # the twin's own initialisation must reproduce NEURON's
-    tw0 = net.init_state(1)
+    tw0 = net.init_state(1, DTYPE)
     d0 = state_from_dump(z)
     init_diff = max(float(np.max(np.abs(np.asarray(tw0[p][f]) - np.asarray(d0[p][f]))))
                     for p in ("ctx", "int", "stn", "gpe", "gpi", "thal") for f in d0[p])

@@ -73,3 +73,71 @@ Secondary metrics never decide the verdict.
 Seeds share steady states (5 for 16 seeds) because each NEURON steady state costs ~25 min on a
 shared machine; by OFF the network has run 0.9 s past it, longer than the 0.1-0.4 s spike-train
 decorrelation we expect, and the twin-only check above tests the design.
+
+## Results
+
+### (a) Each cell alone: pass
+
+Float64, CPU, `parity/cells.py runs/cells`. Bound: max |dv| <= 1e-3 mV and identical spike times.
+Every case is inside it by four orders of magnitude or more; every spike matches.
+
+| Case | max \|dv\| (mV) | spikes (twin / NEURON) |
+|---|---|---|
+| cortical_bias | 1.2e-08 | soma 33/33, middle_node 27/27, collateral 27/27 |
+| cortical_dbs_1mA | 7.9e-07 | soma 24/24, middle_node 25/25, collateral 25/25 |
+| cortical_dbs_2.5mA | 5.8e-07 | soma 24/24, middle_node 25/25, collateral 25/25 |
+| cortical_dbs_far_2.5mA | 1.5e-07 | soma 23/23, middle_node 17/17, collateral 17/17 |
+| cortical_steps | 1.2e-08 | soma 33/33, middle_node 21/21, collateral 21/21 |
+| cortical_steps_all | 1.2e-08 | soma 20/20, middle_node 6/6, collateral 6/6 |
+| cortical_syn | 1.4e-08 | soma 35/35, middle_node 20/20, collateral 20/20 |
+| gpe_bias | 3.2e-10 | soma 1/1 |
+| gpe_dbs | 2.6e-07 | soma 25/25 |
+| gpe_steps | 1.0e-09 | soma 9/9 |
+| gpe_syn | 4.2e-08 | soma 11/11 |
+| gpi_bias | 5.7e-09 | soma 7/7 |
+| gpi_steps | 2.5e-09 | soma 11/11 |
+| gpi_syn | 7.8e-08 | soma 14/14 |
+| interneuron_bias | 1.3e-12 | soma 0/0 |
+| interneuron_steps | 1.0e-10 | soma 11/11 |
+| interneuron_syn | 5.7e-08 | soma 13/13 |
+| stn_bias | 1.5e-08 | soma 14/14 |
+| stn_steps | 1.1e-08 | soma 15/15 |
+| stn_syn | 1.6e-08 | soma 13/13 |
+| thalamic_bias | 5.6e-11 | soma 0/0 |
+| thalamic_drive | 1.8e-09 | soma 0/0 |
+| thalamic_rebound | 7.8e-11 | soma 0/0 |
+| thalamic_steps | 1.3e-10 | soma 0/0 |
+| thalamic_syn | 5.4e-10 | soma 0/0 |
+
+What the checks pinned (each a hypothesis the traces decided): the DBS vectors are read at
+t_n + dt/2 as the mean of the samples at t_n and t_{n+1}; the synapses' `release()` runs in the
+state update at t_{n+1}; NET_RECEIVE sees the event's own time; pSTN/pGPeA were compiled with
+FARADAY = 96485.3 (hoc's 96485.309 leaves 0.1-0.5 mV). Thalamic cells never reach the 10 mV
+NetCon threshold here (their spikes peak near -4 mV), in NEURON as in the twin.
+
+### (b) The whole network, same seed: pass
+
+Seed 0, 1.5 s from t = 0, float64 with the GPU cable kernel (`parity/net.py --pallas`).
+
+| Pair | t_div | spikes |
+|---|---|---|
+| twin vs NEURON | none in 1.5 s | identical in every population (43,697 spikes, counting the middle-node and collateral sources) |
+| NEURON vs NEURON + 1e-10 mV | none in 1.5 s | identical |
+| NEURON vs NEURON + 1e-6 mV | none in 1.5 s | identical |
+| twin **float32** vs NEURON | 60.8 ms (cortical soma 9) | 1.5 s counts within 2.5 % per population (cortical soma 6568 vs 6422, STN 6112 vs 6013, GPi 4141 vs 4208); one seed, so no test |
+
+Neither floor diverges, so the chaos floor is above 1.5 s at a 1e-6 mV kick and the float64
+twin sits inside it. float32 is a different matter: rounding at ~1e-7 relative (about 1e-5 mV at
+-65 mV, ten times the larger kick) flips a threshold crossing at 60.8 ms; before that its voltages
+stay within 0.02-0.31 mV and its LFP within 0.75 %. float32 can't reproduce a NEURON trajectory,
+so it is judged on the step (c) statistics only.
+
+In float64, over the whole run the twin's voltages stay within 3.5e-6 mV of NEURON's (GPe; other
+populations <= 6e-7 mV, five probed cells each) and its LFP within 7e-10 relative.
+
+The network is not chaotic at these scales: event times sit on the dt grid, so a tiny voltage
+difference changes nothing unless it flips a threshold crossing or the order of two events in one
+step. The twin first diverged at 35.2 ms (interneuron 57) while it ordered a transmitter pulse's end
+before a spike arriving in the same step; NEURON orders them by their exact float64 times (spike
+events at its accumulated t + 1e-10, plus the delay; a pulse ends at its last spike's time + Cdur).
+With those times (`synapse.deliver`) the twin no longer diverges at all.

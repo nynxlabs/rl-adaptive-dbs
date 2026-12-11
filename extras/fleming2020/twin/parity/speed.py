@@ -2,11 +2,12 @@
 # Copyright (c) 2026 nynxlabs LLC
 """Throughput table: simulated seconds per wall second and peak VRAM, per copy count and precision.
 
-    twin/.venv/bin/python twin/parity/speed.py --out twin/runs/speed.json [--copies 1 16 64 256] [--max]
+    twin/.venv/bin/python twin/parity/speed.py --out twin/runs/speed.json [--copies 1 12 64 256] [--max] [--cpu]
 
 Each configuration runs in its own process (a failed allocation can't poison the next): one 20 ms
 chunk to compile, then ``--reps`` chunks timed (median). ``--max`` doubles the copy count from 512
-until a configuration fails, to find the most that fit on the card.
+until a configuration fails, to find the most that fit on the card. ``--cpu`` runs on JAX's CPU backend
+(the XLA step; no GPU kernel).
 """
 from __future__ import annotations
 
@@ -45,12 +46,15 @@ def one(dtype, B, reps):
     stats = jax.devices()[0].memory_stats() or {}
     sim = batch.CHUNK * batch.DT / 1000.0
     return dict(dtype=dtype, copies=B, kernel=t.kernel, compile_s=round(compile_s, 1), wall_s_per_20ms=round(w, 4),
+                sim_ms_per_s_total=round(1000.0 * sim * B / w, 2),
                 sim_s_per_wall_s_per_copy=round(sim / w, 5), sim_s_per_wall_s_total=round(sim * B / w, 4),
                 peak_vram_GB=round(stats.get("peak_bytes_in_use", 0) / 1e9, 3), device=str(jax.devices()[0]))
 
 
-def run_child(dtype, B, reps):
+def run_child(dtype, B, reps, cpu=False):
     env = dict(os.environ, XLA_PYTHON_CLIENT_MEM_FRACTION="0.95")
+    if cpu:
+        env["JAX_PLATFORMS"] = "cpu"
     p = subprocess.run([sys.executable, __file__, "--child", dtype, str(B), str(reps)], capture_output=True, text=True,
                        env=env, timeout=3600)
     for line in p.stdout.splitlines():
@@ -65,20 +69,21 @@ def main():
         return
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--copies", type=int, nargs="*", default=[1, 16, 64, 256])
+    ap.add_argument("--copies", type=int, nargs="*", default=[1, 12, 64, 256])
     ap.add_argument("--dtypes", nargs="*", default=["f64", "f32"])
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--max", action="store_true")
+    ap.add_argument("--cpu", action="store_true")
     a = ap.parse_args()
     rows = []
     for dtype in a.dtypes:
         for B in a.copies:
-            rows.append(run_child(dtype, B, a.reps))
+            rows.append(run_child(dtype, B, a.reps, a.cpu))
             print(json.dumps(rows[-1]), flush=True)
         if a.max:
             B = 512
             while True:
-                r = run_child(dtype, B, 2)
+                r = run_child(dtype, B, 2, a.cpu)
                 rows.append(r)
                 print(json.dumps(r), flush=True)
                 if "error" in r or B >= 16384:
