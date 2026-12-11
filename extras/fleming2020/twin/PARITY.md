@@ -83,6 +83,29 @@ Seeds share steady states (5 for 16 seeds) because each NEURON steady state cost
 shared machine; by OFF the network has run 0.9 s past it, longer than the 0.1-0.4 s spike-train
 decorrelation we expect, and the twin-only check above tests the design.
 
+### Amendment (dec 11 2026, Devin's choice; written before any run under it)
+
+**What the design above got wrong.** The design assumed that seeding numpy with s gives each NEURON
+run its own post-steady-state noise. It doesn't. In the authors' code as run, the cortical and
+interneuron membrane noise is never applied after `run_from_steady_state` restores the saved state
+(ledger `port.no_membrane_noise_after_restore`). So a NEURON run is fully determined by its steady
+state. The dec 11 interim look found this: seeds s and s + 5 were bit-identical, OL and CL. Seeds
+0-7 over 5 steady states were only 5 distinct runs. The twin had been applying that noise, which
+made it a different model from the code as run.
+
+**Changes.**
+- **The twin** applies no membrane noise in a run continued from a steady state, as NEURON does
+  (`batch.copies`).
+- **Runs:** seed s continues from its own steady state ss(s), s = 0..15, on both sides. NEURON's
+  ss0..ss4 are the existing ones and ss5..ss15 are new, made by the same runner with seed s. The
+  twin uses keys 1000 + s. Seeds no longer share steady states, so the twin-only shared-vs-independent
+  check no longer applies.
+- **NEURON runs kept:** OL and CL for seeds 0-4. They came from ss0..ss4 and are unchanged by this
+  amendment. Seeds 5-7's runs came from ss0..ss2 and are set aside as duplicates.
+- **Unchanged:** windows, metrics, the test, delta and the verdict rules, n = 16 per side.
+- **No interim look.** The dec 11 interim look is superseded: it was taken on duplicates. The
+  verdict is computed once, on all 16 seeds.
+
 ## Results
 
 ### (a) Each cell alone: pass

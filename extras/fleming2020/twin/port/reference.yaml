@@ -80,15 +80,15 @@ tiers:
 
   - id: c_statistics
     name: "(c) statistics over 16 seeds, twin vs NEURON"
-    what: "per seed, an open-loop run (Constant 2.5 mA) and a closed-loop run (the script's PI), 3.52 s after a 6 s steady state, DBS from the first controller call at 2.02 s; seeds share 5 steady states (s mod 5); windows OFF [0.9, 1.9) s, OL and CL [2.42, 3.42) s"
-    tolerance: "pre-registered in twin/PARITY.md before any (c) data: per metric, the Welch 90 % confidence interval of mean(twin) - mean(NEURON) must sit inside +-delta. Rates: max(10 % of NEURON's mean, 1 spike/s). Beta B and B_ctrl: max(15 % of NEURON's mean for that condition, 5 % of NEURON's OFF mean). Mean amplitude A: max(15 %, 0.1 mA). Mean squared amplitude P: 25 %. Interval containing 0 but crossing delta = inconclusive; excluding 0 and crossing = fail."
+    what: "per seed s, from its own steady state ss(s), an open-loop run (Constant 2.5 mA) and a closed-loop run (the script's PI), 3.52 s after a 6 s steady state, DBS from the first controller call at 2.02 s, no membrane noise after the steady state on either side; windows OFF [0.9, 1.9) s, OL and CL [2.42, 3.42) s (design as amended dec 11 2026: the first design's seeds shared 5 steady states and NEURON's turned out bit-identical per steady state)"
+    tolerance: "pre-registered in twin/PARITY.md before any (c) data: per metric, the Welch 90 % confidence interval of mean(twin) - mean(NEURON) must sit inside +-delta. Rates: max(10 % of NEURON's mean, 1 spike/s). Beta B and B_ctrl: max(15 % of NEURON's mean for that condition, 5 % of NEURON's OFF mean). Mean amplitude A: max(15 %, 0.1 mA). Mean squared amplitude P: 25 %. Interval containing 0 but crossing delta = inconclusive; excluding 0 and crossing = fail. Unchanged by the dec 11 amendment."
     command:
-      neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 30h bash twin/parity/neuron_c_queue.sh <out-root> 0 7, then the same with 8 15 after the interim look (PARITY.md); each run: .venv/bin/python -I twin/neuron_net.py dbs --out ... --seed s --ss steady-state-ss<s mod 5>/steady_state.bin --controller constant:2.5|pi --runtime-ms 3520)"
-      twin: "twin/.venv/bin/python twin/parity/stats.py twin --out <dir> --dtype f64 --seeds 16 --indep"
+      neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 40h bash twin/parity/neuron_c_queue.sh <out-root> 5 15 (steady states ss5..ss15 by runner.py steady-state --seed s, then OL and CL per seed; seeds 0-4 are the runs kept from the first design, from the existing ss0..ss4)"
+      twin: "twin/.venv/bin/python twin/parity/stats.py twin --out <dir> --dtype f64|f32 --seeds 16"
       compare: "twin/.venv/bin/python twin/parity/stats.py compare --twin <dir> --neuron <dir> --json <out>"
-    result: "twin-only checks done (PARITY.md); vs NEURON running: seeds 0-7 first, an interim look, then seeds 8-15 (about 2 h per run, 3 at a time)"
+    result: "pending under the amended design; the first design's twin-only checks and interim look are superseded"
     status: pending
-    pointers: ["extras/fleming2020/twin/PARITY.md:29-75 (pre-registration)"]
+    pointers: ["extras/fleming2020/twin/PARITY.md:29-108 (pre-registration and dec 11 amendment)"]
 
   - id: extra_drive_levels
     name: "cortical drive vs firing rate and LFP peak (not pre-registered)"

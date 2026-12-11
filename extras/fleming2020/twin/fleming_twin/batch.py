@@ -99,11 +99,12 @@ def make_chunk(step, B, L, dtype, synnoise, gpe_rank):
     nb = L // LFP_EVERY + 2
     rank = jnp.asarray(gpe_rank)
 
-    def chunk(st, keys, unit, sel, A, NE, bias):
+    def chunk(st, keys, unit, sel, A, NE, bias, m_stop):
         n0 = st["n"]
         m0 = n0 // 100
-        cn = _ms_noise(keys, TAG_CTX, m0, M, dtype)
-        inn = _ms_noise(keys, TAG_INT, m0, M, dtype)
+        on = ((m0 + jnp.arange(M)) < m_stop).astype(dtype)[None, :, None]  # membrane noise only before ms m_stop
+        cn = _ms_noise(keys, TAG_CTX, m0, M, dtype) * on
+        inn = _ms_noise(keys, TAG_INT, m0, M, dtype) * on
         col = -unit[:, None] * A[:, sel].T  # (L+1, B) mA, cathodic
         ent = (rank[None, None, :] < NE[:, sel].T[:, :, None]) * unit[:, None, None] * 100.0  # (L+1, B, N) nA
 
@@ -155,10 +156,19 @@ def take_copies(st, idx, B):
     return out
 
 
-class Twin:
-    """B copies from t = 0 (``network.init_state``) or from a given state."""
+NO_STOP_MS = 2 ** 30
 
-    def __init__(self, keys, dtype=jnp.float64, state=None, topo=None, kernel="auto", bias_nA=None):
+
+class Twin:
+    """B copies from t = 0 (``network.init_state``) or from a given state.
+
+    ``noise_until_ms``: the cortical and interneuron membrane noise stops there (None: never). A run
+    continued from a steady state gets none (``copies``), as in the authors' code as run: after
+    ``run_from_steady_state`` restores the saved state, the noise generated for the new run is never
+    played (ledger port.no_membrane_noise_after_restore)."""
+
+    def __init__(self, keys, dtype=jnp.float64, state=None, topo=None, kernel="auto", bias_nA=None,
+                 noise_until_ms=None):
         self.keys = jnp.asarray(keys)
         self.B = B = int(self.keys.shape[0])
         self.dtype = dtype
@@ -169,6 +179,7 @@ class Twin:
         st = state if state is not None else network.init_state(B, dtype)
         self.state = jax.tree.map(lambda a: jnp.array(a, copy=True), st)  # own buffers: chunks donate them
         self.bias = jnp.asarray(np.full(B, network.BIAS_NA["ctx"]) if bias_nA is None else np.asarray(bias_nA, float), dtype)
+        self.noise_until_ms = noise_until_ms
         cs = None
         if kernel == "pallas":
             from . import kernels
@@ -195,8 +206,9 @@ class Twin:
         if unit is None:
             unit, sel, A, NE = np.zeros(L + 1), np.zeros(L + 1, np.int32), np.zeros((self.B, 2)), np.zeros((self.B, 2))
         syn = self.n < SYN_ON_STEPS[1] and self.n + L > SYN_ON_STEPS[0]
+        m_stop = NO_STOP_MS if self.noise_until_ms is None else int(round(self.noise_until_ms))
         self.state, out = self._chunk(L, syn)(self.state, self.keys, f(unit), jnp.asarray(sel, jnp.int32), f(A),
-                                               f(NE), self.bias)
+                                               f(NE), self.bias, jnp.asarray(m_stop, jnp.int32))
         out = jax.device_get(out)
         for j, ok, v in zip(out["lfp_j"], out["lfp_ok"], out["lfp"]):
             if ok and j >= self.keep_from_j:
@@ -239,10 +251,11 @@ class Twin:
 
 
 def copies(twin: Twin, idx, keys) -> Twin:
-    """A new Twin holding copies ``idx`` of ``twin``'s current state, with new noise keys."""
+    """A new Twin holding copies ``idx`` of ``twin``'s current state (a steady state), with new keys.
+    Like a NEURON run from a saved steady state, the copies get no membrane noise from here on."""
     st = take_copies(twin.state, idx, twin.B)
     bias = np.asarray(twin.bias)[np.asarray(idx)]
-    return Twin(keys, twin.dtype, st, twin.topo, twin.kernel, bias)
+    return Twin(keys, twin.dtype, st, twin.topo, twin.kernel, bias, noise_until_ms=twin.n * DT)
 
 
 # -- the script's controller loop ------------------------------------------------------------------

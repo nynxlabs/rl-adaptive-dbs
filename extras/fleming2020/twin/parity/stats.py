@@ -2,12 +2,12 @@
 # Copyright (c) 2026 nynxlabs LLC
 """Parity step (c): statistics over seeds, twin vs NEURON, judged by the bounds PARITY.md pre-registers.
 
-    twin/.venv/bin/python twin/parity/stats.py twin --out DIR [--dtype f64|f32] [--seeds 16] [--indep]
+    twin/.venv/bin/python twin/parity/stats.py twin --out DIR [--dtype f64|f32] [--seeds 16]
     twin/.venv/bin/python twin/parity/stats.py compare --twin DIR --neuron DIR [--json out]
 
-``twin`` runs the design of PARITY.md: steady states for keys 0..4 (6 s from t = 0), then per seed s an
-OL run (Constant 2.5 mA) and a CL run (the script's PI) from ss(s mod 5), 3.52 s, sharing the seed's
-noise, all copies at once. ``--indep`` adds 16 seeds with their own steady states (the twin-only check).
+``twin`` runs the design of PARITY.md as amended dec 11: per seed s a steady state (key 1000 + s, 6 s
+from t = 0), then from it an OL run (Constant 2.5 mA) and a CL run (the script's PI), 3.52 s, with no
+membrane noise after the steady state (as NEURON), all copies at once.
 ``compare`` computes the metrics from the twin's npz and NEURON's ``dbs.npz`` files and prints the verdicts.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ def controllers(kind, n):
 
 
 # -- the twin's runs -------------------------------------------------------------------------------
-def run_twin(out, dtype_name, nseeds, indep):
+def run_twin(out, dtype_name, nseeds):
     import jax
     import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
@@ -50,22 +50,16 @@ def run_twin(out, dtype_name, nseeds, indep):
     dtype = jnp.float64 if dtype_name == "f64" else jnp.float32
     topo = network.load()
     t0 = time.time()
-    # steady states: 5 shared keys (+ nseeds independent ones)
-    ss_seeds = [1000 + k for k in range(5)] + ([2000 + s for s in range(nseeds)] if indep else [])
-    ss = batch.Twin(batch.seed_keys(ss_seeds), dtype, topo=topo)
+    ss = batch.Twin(batch.seed_keys([1000 + s for s in range(nseeds)]), dtype, topo=topo)  # ss(s), one per seed
     ss.advance_to(int(round(SS_MS / network.DT)))
     print("steady states: %d copies, %.0f s wall" % (ss.B, time.time() - t0), flush=True)
-    # copies: OL then CL per seed, the seed's noise shared by its two runs
+    # copies: OL then CL per seed from its own steady state (the keys only matter before the steady state)
     idx, keys, labels = [], [], []
-    for group, base, first in (("shared", 0, 0), ("indep", 5, 0)):
-        if group == "indep" and not indep:
-            continue
-        for s in range(nseeds):
-            src = s % 5 if group == "shared" else base + s
-            for kind in ("ol", "cl"):
-                idx.append(src)
-                keys.append(jax.random.fold_in(jax.random.PRNGKey(s), 7 if group == "shared" else 8))
-                labels.append((group, s, kind))
+    for s in range(nseeds):
+        for kind in ("ol", "cl"):
+            idx.append(s)
+            keys.append(jax.random.fold_in(jax.random.PRNGKey(s), 7))
+            labels.append(("c", s, kind))
     tw = batch.copies(ss, idx, jnp.stack(keys))
     del ss
     loop = batch.ClosedLoop(tw, SS_MS, keep_all=True)  # the metrics need the whole LFP and spike record
@@ -90,7 +84,7 @@ def run_twin(out, dtype_name, nseeds, indep):
     os.makedirs(out, exist_ok=True)
     np.savez_compressed(os.path.join(out, "twin.npz"), lfp=lfp, spk=spk.astype(np.int16), beta=np.array(betas).T,
                         amp=np.array(amps).T, labels=np.array(["%s/%d/%s" % l for l in labels]),
-                        meta=json.dumps({"dtype": dtype_name, "nseeds": nseeds, "indep": indep, "wall_s": wall,
+                        meta=json.dumps({"dtype": dtype_name, "nseeds": nseeds, "design": "dec11-own-steady-states", "wall_s": wall,
                                          "kernel": tw.kernel}))
     print("done: %d copies, %.0f s wall" % (tw.B, wall), flush=True)
 
@@ -184,7 +178,7 @@ def verdict(lo, hi, d):
     return "fail"
 
 
-def twin_sets(twin_dir, group="shared", below=None):
+def twin_sets(twin_dir, group="c", below=None):
     """Per-condition metric dicts of one group of a twin.npz (seeds < ``below`` only, when given)."""
     z = np.load(os.path.join(twin_dir, "twin.npz"))
     out = {"OFF": [], "OL": [], "CL": []}
@@ -221,11 +215,8 @@ def neuron_sets(neuron_dir, below=None):
     return out
 
 
-def judge(tw, ref, label, js=None, interim=False):
-    """The pre-registered test of ``tw`` against the reference ``ref`` (NEURON, or another twin set).
-
-    ``interim``: the one look PARITY.md allows after seeds 0-7. It can only stop the runs, on a clear
-    failure (a primary metric's whole interval outside +-delta); it never declares a pass."""
+def judge(tw, ref, label, js=None):
+    """The pre-registered test of ``tw`` against the reference ``ref`` (NEURON, or another twin set)."""
     off_b = np.mean([m["B"] for m in ref["OFF"]]) if ref["OFF"] else np.nan
     rows = []
     for cond in ("OFF", "OL", "CL"):
@@ -246,26 +237,18 @@ def judge(tw, ref, label, js=None, interim=False):
     prim = [r for r in rows if r["verdict"] != "report"]
     overall = "pass" if prim and all(r["verdict"] == "pass" for r in prim) else (
         "fail" if any(r["verdict"] == "fail" for r in prim) else "inconclusive")
-    if interim:
-        clear = [r for r in prim if r["ci90"][0] > r["delta"] or r["ci90"][1] < -r["delta"]]
-        for r in clear:
-            print("clear failure: %s %s CI90 [%+.3g, %+.3g] outside +-%.3g" % (
-                r["cond"], r["metric"], r["ci90"][0], r["ci90"][1], r["delta"]))
-        overall = "stop" if clear else "continue"
-        print("step (c) interim look %s: %s (no pass is declared at the interim look)" % (label, overall))
-    else:
-        print("step (c) %s: %s" % (label, overall))
+    print("step (c) %s: %s" % (label, overall))
     if js:
         with open(js, "w") as fh:
-            json.dump(dict(label=label, overall=overall, interim=interim, rows=rows), fh, indent=1)
+            json.dump(dict(label=label, overall=overall, rows=rows), fh, indent=1)
     return overall, rows
 
 
-def compare(twin_dir, neuron_dir, group="shared", js=None, below=None):
-    tw, ref = twin_sets(twin_dir, group, below), neuron_sets(neuron_dir, below)
+def compare(twin_dir, neuron_dir, group="c", js=None):
+    tw, ref = twin_sets(twin_dir, group), neuron_sets(neuron_dir)
     n = min(len(tw["CL"]), len(ref["CL"]), len(tw["OL"]), len(ref["OL"]))
     label = "%s (%s) vs NEURON, %d seeds" % (group, os.path.basename(twin_dir.rstrip("/")), n)
-    return judge(tw, ref, label, js, interim=below is not None and below < 16)
+    return judge(tw, ref, label, js)
 
 
 def main():
@@ -275,24 +258,22 @@ def main():
     t.add_argument("--out", required=True)
     t.add_argument("--dtype", default="f64")
     t.add_argument("--seeds", type=int, default=16)
-    t.add_argument("--indep", action="store_true")
     c = sub.add_parser("compare")
     c.add_argument("--twin", required=True)
     c.add_argument("--neuron", required=True)
-    c.add_argument("--group", default="shared")
+    c.add_argument("--group", default="c")
     c.add_argument("--json")
-    c.add_argument("--interim-below", type=int, help="the interim look: seeds below this only (8), stop-on-clear-failure rule")
-    r = sub.add_parser("compare-twin", help="one twin set against another (float32 vs float64, shared vs independent steady states)")
+    r = sub.add_parser("compare-twin", help="one twin set against another (float32 vs float64)")
     r.add_argument("--twin", required=True)
-    r.add_argument("--group", default="shared")
+    r.add_argument("--group", default="c")
     r.add_argument("--ref", required=True)
-    r.add_argument("--ref-group", default="shared")
+    r.add_argument("--ref-group", default="c")
     r.add_argument("--json")
     a = ap.parse_args()
     if a.cmd == "twin":
-        run_twin(a.out, a.dtype, a.seeds, a.indep)
+        run_twin(a.out, a.dtype, a.seeds)
     elif a.cmd == "compare":
-        compare(a.twin, a.neuron, a.group, a.json, a.interim_below)
+        compare(a.twin, a.neuron, a.group, a.json)
     else:
         judge(twin_sets(a.twin, a.group), twin_sets(a.ref, a.ref_group), "%s %s vs %s %s" % (
             os.path.basename(a.twin.rstrip("/")), a.group, os.path.basename(a.ref.rstrip("/")), a.ref_group), a.json)

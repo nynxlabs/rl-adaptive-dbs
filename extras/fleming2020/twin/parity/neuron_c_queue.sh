@@ -1,38 +1,53 @@
 #!/usr/bin/env bash
-# Step (c) NEURON runs for seeds FIRST..LAST as ONE job in scruff's normal queue, SCRUFF_MEM_SLOTS runs
-# at a time (each run whole, ~2 h here). PARITY.md splits the 16 seeds into two jobs, 0-7 then 8-15,
-# with one interim look between them. Start each detached (from extras/fleming2020):
-#   scruff --bg --mem-bound=3 --priority low --time-limit 40h -n fleming-c-neuron-a \
-#     bash twin/parity/neuron_c_queue.sh <out-root> 0 7
+# Step (c) NEURON runs (PARITY.md, as amended dec 11): seed s continues from its own steady state
+# ss(s), OL and CL, s = FIRST..LAST, as ONE job in scruff's normal queue, SCRUFF_MEM_SLOTS at a time.
+# ss0..ss4 are the existing ones under FLEMING_SS_ROOT; ss5 and up are made here first, by the same
+# runner with seed s, under <out-root>/ss/. Start detached (from extras/fleming2020):
+#   scruff --bg --mem-bound=3 --priority low --time-limit 40h -n fleming-c-neuron \
+#     bash twin/parity/neuron_c_queue.sh <out-root> 5 15
 #
-# Pauses: scruff freezes the job's cgroup for dev work. Nothing in the run reads the wall clock (the
-# DBS script runs in-process via twin/neuron_net.py, no watchdog), and `scruff timeout` (4 h per run; one run alone took ~2 h)
-# stops its clock while paused, so a paused run carries on where it was.
-# Stops: dbs.npz is written under another name and renamed whole, so it exists only for a finished
-# run. A rerun skips those and starts the rest over (a run's own folder is cleared first).
+# Pauses: scruff freezes the job's cgroup for dev work. Nothing here reads the wall clock (the runner
+# gets no timeout; the DBS script runs in-process via twin/neuron_net.py), and `scruff timeout` (per
+# steady state and per run) stops its clock while paused, so a paused job carries on where it was.
+# Stops: steady_state.json (the runner's stamp) and dbs.npz are written last, so they exist only for
+# finished work. A rerun skips that and redoes the rest.
 # FLEMING_C_DRY=1 prints what would run instead of running it.
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
-OUT=${1:?out root}
+OUT=$(realpath -m "${1:?out root}")
 FIRST=${2:-0}
 LAST=${3:-15}
 WIDTH=${SCRUFF_MEM_SLOTS:-${HEAVY_MEM_SLOTS:-1}}
-SS=${FLEMING_SS_ROOT:-$HOME/research/rl-adaptive-dbs/runs/fleming2020/opri2025-dlep}
+OLD_SS=${FLEMING_SS_ROOT:-$HOME/research/rl-adaptive-dbs/runs/fleming2020/opri2025-dlep}
 DRY=${FLEMING_C_DRY:-0}
+ss_dir() {  # seed -> its steady-state folder
+  if (( $1 < 5 )); then echo "$OLD_SS/steady-state-ss$1"; else echo "$OUT/ss/steady-state-ss$1"; fi
+}
+make_ss() {  # seed
+  local s=$1 dir; dir=$(ss_dir "$s")
+  [[ -f $dir/steady_state.json ]] && { echo "skip ss$s"; return 0; }
+  (( s < 5 )) && { echo "missing $dir (an existing steady state)"; return 1; }
+  if [[ $DRY == 1 ]]; then echo "steady state ss$s -> $dir"; return 0; fi
+  mkdir -p "$dir"
+  local t0; t0=$(date +%s)
+  scruff timeout 3h .venv/bin/python -I runner.py steady-state --out "$dir" --seed "$s" > "$dir.log" 2>&1
+  echo "$(date -Is) rc=$? $(( $(date +%s) - t0 ))s (wall, paused time included) ss$s"
+}
 one() {  # seed, kind, controller
   local s=$1 kind=$2 ctl=$3 name=$2-s$1 out=$OUT/c/$2-s$1
   [[ -f $out/dbs.npz ]] && { echo "skip $name"; return 0; }
-  if [[ $DRY == 1 ]]; then echo "run $name (ss$((s % 5)), $ctl)"; return 0; fi
+  if [[ $DRY == 1 ]]; then echo "run $name ($(ss_dir "$s"), $ctl)"; return 0; fi
+  [[ -f $(ss_dir "$s")/steady_state.json ]] || { echo "no steady state for $name"; return 1; }
   rm -rf "$out"; mkdir -p "$out"
   local t0; t0=$(date +%s)
-  scruff timeout 4h .venv/bin/python -I twin/neuron_net.py dbs --out "$out" --seed "$s" --ss "$SS/steady-state-ss$((s % 5))/steady_state.bin" \
+  scruff timeout 4h .venv/bin/python -I twin/neuron_net.py dbs --out "$out" --seed "$s" --ss "$(ss_dir "$s")/steady_state.bin" \
     --controller "$ctl" --runtime-ms 3520 > "$out/log.txt" 2>&1
-  local rc=$?
-  echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) $name"
+  echo "$(date -Is) rc=$? $(( $(date +%s) - t0 ))s (wall, paused time included) $name"
 }
-export -f one; export OUT SS DRY
+export -f ss_dir make_ss one; export OUT OLD_SS DRY
 echo "$(date -Is) seeds $FIRST..$LAST, $WIDTH at a time"
+seq "$FIRST" "$LAST" | xargs -P "$WIDTH" -I{} bash -c 'make_ss {}'
 for s in $(seq "$FIRST" "$LAST"); do
   printf '%s ol constant:2.5\n%s cl pi\n' "$s" "$s"
 done | xargs -P "$WIDTH" -L 1 bash -c 'one "$@"' _

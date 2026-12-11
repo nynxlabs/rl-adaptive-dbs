@@ -3,6 +3,10 @@
 Questions answered on the twin rather than on NEURON. Until step (c) against NEURON passes
 (PARITY.md), each result is provisional; where NEURON numbers exist we put them side by side.
 
+Both studies below ran before the dec 11 fix (ledger `port.no_membrane_noise_after_restore`): the
+twin still applied membrane noise after the steady state, which the authors' code as run doesn't.
+Their numbers are kept as run; the Table 2 rerun uses the fixed twin.
+
 ## Drive levels (scenario 2's low drive), dec 11 2026
 
 `drive_levels.py`, float64: 8 seeds (steady states with keys 1000-1007, 6 s at the script's 0.245 nA),

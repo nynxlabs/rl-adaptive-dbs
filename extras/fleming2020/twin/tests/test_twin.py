@@ -156,3 +156,20 @@ def test_closed_loop_bounded_memory_gives_the_same_run():
     for a, b in zip(*obs):
         assert np.array_equal(a["beta"], b["beta"]) and np.array_equal(a["lfp"], b["lfp"])
         assert np.array_equal(a["rates"], b["rates"])
+
+
+@needs_upstream
+@pytest.mark.skipif(not GPU, reason="300 ms of network time: GPU only")
+def test_copies_from_a_steady_state_get_no_membrane_noise():
+    """As in the authors' code as run (ledger port.no_membrane_noise_after_restore): copies of one
+    state with different keys run identically; with the noise left on they don't."""
+    ss = batch.Twin(batch.seed_keys([5]), jnp.float32)
+    ss.advance_to(30000)  # 300 ms, past the SynNoise window
+    keys = batch.seed_keys([11, 12])
+    tw = batch.copies(ss, [0, 0], keys)
+    on = batch.Twin(keys, jnp.float32, state=batch.take_copies(ss.state, [0, 0], 1), bias_nA=np.asarray(tw.bias))
+    for t in (tw, on):
+        t.run(2000)
+    a, b = tw.lfp_series(min(tw.lfp), max(tw.lfp) + 1), on.lfp_series(min(on.lfp), max(on.lfp) + 1)
+    assert np.array_equal(a[0], a[1])
+    assert not np.array_equal(b[0], b[1])

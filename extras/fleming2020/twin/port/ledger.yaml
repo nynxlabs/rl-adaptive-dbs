@@ -374,18 +374,23 @@ entries:
     item: twin.membrane_noise
     type: translation
     value: {neuron: "after run_from_steady_state the DBS script's cortical and interneuron NoisyCurrentSource noise (generated for 6000 ms on) is never applied: runs from one steady state are bit-identical whatever numpy's seed",
-            twin_now: "membrane noise on throughout, including after the steady state",
-            proposed: "the twin turns membrane noise off when it continues from a steady state, as NEURON does"}
+            twin: "no membrane noise in a run continued from a steady state (batch.copies sets noise_until_ms at the copy point); noise as before up to the steady state"}
     source: reference-code
-    reason: "Found at step (c)'s interim look: NEURON seeds s and s + 5 (same steady state ss(s mod 5), different numpy seed) gave bit-identical spikes and LFP over 3.52 s, OL and CL. The noise vectors PyNN generated for seeds 0 and 5 differ (twin/parity/noise_probe.py --generated-only), so the noise is not reaching the cells. Likely mechanism: run_until(run_from_steady_state=True) arms Vector.play at stdinit, then SaveState.restore(0) replaces the event queue with the steady-state run's, whose noise play (0-6000 ms) had already finished, so nothing re-arms the new vectors. The twin is a twin of the code as run, so it should do the same. Consequence for step (c): NEURON's seeds vary only through the steady state, so 16 seeds over 5 steady states are 5 distinct runs."
-    status: proposed
+    reason: "Found at step (c)'s dec 11 interim look: NEURON seeds s and s + 5 (same steady state, different numpy seed) gave bit-identical spikes and LFP over 3.52 s, OL and CL. The noise vectors PyNN generated for seeds 0 and 5 differ (twin/parity/noise_probe.py --generated-only), so the noise is not reaching the cells. Likely mechanism: run_until(run_from_steady_state=True) arms Vector.play at stdinit, then SaveState.restore(0) replaces the event queue with the steady-state run's, whose noise play (0-6000 ms) had already finished, so nothing re-arms the new vectors. The twin is a twin of the code as run, so it does the same (Devin's choice, dec 11)."
+    contradicts_paper:
+      - item: fleming2020:sim.openloop_seeds
+        how: "The paper says 'initial random seeds varied between each simulation'. In the code as run, a run from a saved steady state is fully determined by it: the run's own seed changes nothing, and only the seed of the steady-state run makes simulations differ."
+      - item: fleming2020:neuron.initial_state
+        how: "Same point for the initial state: the steady state is the only source of variation between runs that start from one."
+    status: adopted
     evidence:
       - "neuron: extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/simulator.py:303-321 (run_from_steady_state: stdinit, then restore(0))"
       - "neuron: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:191-192 (noise from steady_state_duration on), extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:177-178 (noise 0-6000 ms)"
-      - "check: twin/runs/neuron/c/{ol,cl}-s{0,1,2} vs -s{5,6,7}: np.array_equal on lfp and every spike array"
+      - "check: twin/runs/neuron/c/{ol,cl}-s{0,1,2} vs twin/runs/neuron/c-dup-dec11/{ol,cl}-s{5,6,7}: np.array_equal on lfp and every spike array"
       - "probe: extras/fleming2020/twin/parity/noise_probe.py"
-      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:45-52, :105-106 (noise every ms)"
-    decided: null
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py (make_chunk m_stop, Twin.noise_until_ms, copies)"
+    tested_on: {seeds: [], runs: [], tier: c, result: "pending: step (c) under the dec 11 amendment"}
+    decided: 2026-12-11
 
   - id: dev.noise_rng_streams
     item: twin.noise_streams
@@ -578,20 +583,18 @@ entries:
   - id: dev.own_steady_states
     item: twin.steady_states
     type: deviation
-    value: {twin: "its own 6 s steady states from t = 0 with keys 1000-1004, then seeds s = 0..15 continue from ss(s mod 5) with new keys",
-            neuron: "seeds continue from the saved steady states ss0..ss4 (steady_state.bin, 6 s each) with numpy seeded with s",
-            check: "twin-only: the same statistics from 16 independent steady states (--indep, keys 2000+s)"}
+    value: {twin: "its own 6 s steady state per seed from t = 0 (key 1000 + s), then the seed's OL and CL runs continue from it",
+            neuron: "seed s continues from its saved steady state ss(s) (steady_state.bin, 6 s, runner.py steady-state --seed s)"}
     source: reference-code
-    reason: "The twin can't load NEURON's SaveState files, and doesn't need to: step (c) compares statistics, not trajectories. So each simulator makes its own five steady states and shares them across seeds the same way. The twin-only check with 16 independent steady states tests whether sharing changes the statistics."
+    reason: "The twin can't load NEURON's SaveState files, and doesn't need to: step (c) compares statistics, not trajectories. So each simulator makes its own steady states, one per seed. Since neither applies noise after the steady state (port.no_membrane_noise_after_restore), the steady state is all that makes two seeds differ. The first design shared 5 steady states across 16 seeds; it was dropped on dec 11, when NEURON's seeds sharing a steady state turned out bit-identical."
     status: testing
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:369 (run_to_steady_state), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:469 (run_from_steady_state)"
-      - "replaces: extras/fleming2020/twin/parity/neuron_c_queue.sh:23-33 (NEURON seeds from steady-state-ss(s mod 5))"
-      - "twin: extras/fleming2020/twin/parity/stats.py:53-71 (steady states for keys 1000-1004, then copies)"
-      - "check: extras/fleming2020/twin/PARITY.md:31-43, :73-75"
-    tested_on: {seeds: [0-15, 2000-2015], runs: ["twin/runs/twin-c/f64_indep_vs_shared.json"], tier: c,
-                result: "twin-only half: 16 independent steady states vs 5 shared, float64, pre-registered test with the shared set as reference: pass on all 25 primary metrics (closest OFF B, CI [-4e-7, +4.2e-5] vs delta 4.5e-5). The NEURON half waits on the NEURON (c) runs"}
-    decided: 2026-12-10
+      - "neuron: extras/fleming2020/twin/parity/neuron_c_queue.sh:24-46 (ss(s) per seed, new ones made first)"
+      - "twin: extras/fleming2020/twin/parity/stats.py (run_twin: steady states for keys 1000 + s, then copies)"
+      - "check: extras/fleming2020/twin/PARITY.md § Amendment (dec 11 2026)"
+    tested_on: {seeds: [], runs: [], tier: c, result: "pending under the amended design (the first design's shared-vs-independent twin-only check passed 25/25, now moot)"}
+    decided: 2026-12-11
 
   # ------------------------------------------------------------------ dropped or simplified
   - id: port.no_pynn_layer
