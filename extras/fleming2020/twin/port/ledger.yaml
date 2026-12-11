@@ -370,6 +370,23 @@ entries:
     tested_on: {seeds: [0], runs: ["twin/runs/neuron/b/twin_vs_base_exact.json"], tier: b, result: "identical rasters for 1.5 s with NEURON's draws replayed"}
     decided: 2026-12-10
 
+  - id: port.no_membrane_noise_after_restore
+    item: twin.membrane_noise
+    type: translation
+    value: {neuron: "after run_from_steady_state the DBS script's cortical and interneuron NoisyCurrentSource noise (generated for 6000 ms on) is never applied: runs from one steady state are bit-identical whatever numpy's seed",
+            twin_now: "membrane noise on throughout, including after the steady state",
+            proposed: "the twin turns membrane noise off when it continues from a steady state, as NEURON does"}
+    source: reference-code
+    reason: "Found at step (c)'s interim look: NEURON seeds s and s + 5 (same steady state ss(s mod 5), different numpy seed) gave bit-identical spikes and LFP over 3.52 s, OL and CL. The noise vectors PyNN generated for seeds 0 and 5 differ (twin/parity/noise_probe.py --generated-only), so the noise is not reaching the cells. Likely mechanism: run_until(run_from_steady_state=True) arms Vector.play at stdinit, then SaveState.restore(0) replaces the event queue with the steady-state run's, whose noise play (0-6000 ms) had already finished, so nothing re-arms the new vectors. The twin is a twin of the code as run, so it should do the same. Consequence for step (c): NEURON's seeds vary only through the steady state, so 16 seeds over 5 steady states are 5 distinct runs."
+    status: proposed
+    evidence:
+      - "neuron: extras/fleming2020/.upstream/Updated_PyNN_Files/neuron/simulator.py:303-321 (run_from_steady_state: stdinit, then restore(0))"
+      - "neuron: extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:191-192 (noise from steady_state_duration on), extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:177-178 (noise 0-6000 ms)"
+      - "check: twin/runs/neuron/c/{ol,cl}-s{0,1,2} vs -s{5,6,7}: np.array_equal on lfp and every spike array"
+      - "probe: extras/fleming2020/twin/parity/noise_probe.py"
+      - "twin: extras/fleming2020/twin/fleming_twin/batch.py:45-52, :105-106 (noise every ms)"
+    decided: null
+
   - id: dev.noise_rng_streams
     item: twin.noise_streams
     type: deviation
