@@ -17,6 +17,9 @@ one JSON line from fd ``<in>`` (the next amplitude). Protocol (``PROTOCOL`` = 1)
     parent -> child   {"type": "stop"}                             ends the process (exit 0)
     child -> parent   {"type": "error", "message": ...}            then exit 2
 
+    parent -> child   {"type": "cmd", ..., "checkpoint": "<dir>"}       also save a checkpoint (below)
+    child -> parent   {"type": "checkpoint", "k": k, ...}          the checkpoint is written, before obs k+1
+
 ``t_s`` is seconds from the first controller call (DBS onset, 2.02 s after the steady state).
 ``obs`` k carries the beta ARV the script computes at that call, the LFP recorded since the
 previous call, the mean cortical firing rate over the same stretch, and what was delivered over
@@ -30,6 +33,29 @@ forward at every controller call (``slide_window``), and the soma-voltage record
 never reads are cleared at every call (``clear_recordings``). The STN soma voltages the script
 writes to one file per call are cleared instead of written.
 
+**Checkpoints** (bounded runs only): a ``cmd`` with ``"checkpoint": <dir>`` makes the model save
+its state into ``<dir>`` at the end of that controller call, after the call's DBS segment is
+written and its recordings cleared, before it simulates on: NEURON's own ``SaveState`` (every
+section's and mechanism's state, the whole parameter array of every mechanism with a NET_RECEIVE
+block, and the event queue with spikes in flight) in ``neuron.bin``, plus what NEURON doesn't
+hold: the script's LFP streams and loop variables, the sliding DBS vectors, the cortical bias
+(an IClamp parameter, so outside SaveState), the controller histories and this module's own
+counters (``model.json``, ``model.npz``). ``runner.py step --resume <dir>`` restarts from it:
+the script builds the network as usual, loads ``neuron.bin`` where it would load the steady state,
+skips the controller calls already done, and ``resume_loop`` puts the rest back before the next
+call, so the run continues as if never stopped. RNG: the model draws all its random numbers while
+it builds the network (numpy's global RNG, seeded by ``_boot.py``), never while stepping, so a
+rebuilt network with the same seed holds the same numbers; nothing else needs saving.
+NEURON's SaveState indexes play items by position, so their list must look the same when a
+checkpoint loads as when it was saved: stepped runs play each current source once
+(``play_current_sources_once``), and a resume first gives the step sources the breakpoints the
+stopped run had added (``resume_current_sources``).
+Two more things the restore relies on, checked in small reproductions (see README § Checkpoints):
+after the steady state loads, the striatal spike sources (VecStim) send no more spikes once their
+pending one is out, and the noise currents no longer play, in the straight run and the resumed one
+alike; and recorders keep their 0.5 ms grid across a restore (the sample ``stdinit`` adds at t = 0
+is cleared, as the script clears every call's recordings).
+
 The windowed vectors hold the same samples on the dt grid as the full ones, but NEURON reads them
 differently: ``Vector.play(..., continuous=1)`` advances through a full vector by one queued event
 per sample and extrapolates from the last sample reached, while our windows are played with an
@@ -40,6 +66,7 @@ the grid); in our check a bounded 2.5 mA run still matched the unbounded one sam
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -69,6 +96,30 @@ def _drive_bias(drive, script_bias: float) -> float:
     raise ValueError("drive must be 'high', 'low' or a bias in nA (0..1), got %r" % (drive,))
 
 
+# Checkpoint files (save_checkpoint / resume_loop)
+CKPT_FORMAT = "fleming2020-model-checkpoint/1"
+CKPT_NEURON = "neuron.bin"   # NEURON SaveState (fwrite)
+CKPT_NPZ = "model.npz"       # arrays: the script's LFP streams, DBS windows, controller histories
+CKPT_JSON = "model.json"     # small state: call index, drive, loop scalars, our counters
+# The script's loop state outside NEURON (module globals of the script; see the loop in
+# run_CBG_Model_Amplitude_Modulation_Controller.py). Arrays grow by one chunk per call.
+LOOP_ARRAYS = ("STN_LFP", "STN_LFP_AMPA", "STN_LFP_GABAa")
+LOOP_SCALARS = ("next_DBS_pulse_time", "GPe_next_DBS_pulse_time", "last_write_time")
+
+
+def _h():
+    from neuron import h
+    return h
+
+
+def _fill(vec, values) -> None:
+    """Write ``values`` into an h.Vector in place (same length: numpy views of it stay valid)."""
+    a = vec.as_numpy()
+    if a.size != np.size(values):
+        raise RuntimeError("vector holds %d samples, the checkpoint %d" % (a.size, np.size(values)))
+    a[:] = values
+
+
 # -- bounded memory ------------------------------------------------------------------------------
 def slide_window(call_time_ms: float, dt: float, vectors) -> None:
     """Move every DBS window to start ``WINDOW_LEAD_MS`` before this controller call.
@@ -87,6 +138,79 @@ def slide_window(call_time_ms: float, dt: float, vectors) -> None:
         t[:] = new_t
         y[:] = 0.0
         y[:keep.size] = keep
+
+
+def _current_sources():
+    from pyNN.neuron import simulator
+    return list(simulator.state.current_sources)
+
+
+def play_current_sources_once() -> None:
+    """Stop PyNN re-playing every current source at every ``run_until``.
+
+    PyNN's ``_update_iclamp`` (the authors' overlay of PyNN 0.9.4) calls ``Vector.play`` for every
+    injected noise and step source each time the simulation runs on, and NEURON 7.8's
+    ``Vector.play`` never removes an earlier play of the same vector: each call adds a play item
+    (about 300 per controller call here, 2 million over a 130 s run). Only plays that exist at
+    ``finitialize`` are ever started, so the added ones never fire: they change nothing in the
+    simulation, but NEURON's play list grows without end (memory, and a walk of the whole list
+    after every ``run_until``), and ``SaveState`` writes their never-set play index, which makes a
+    checkpoint unrestorable (README § Checkpoints). So after a source's first play we do only the
+    rest of what ``_update_iclamp`` does: the IClamp reset to amplitude 0, and for step sources the
+    ``tstop`` breakpoint it inserts into the times (that one moves the source's play index, so it
+    stays). Checked bit for bit against the unchanged path (README § Checkpoints);
+    ``FLEMING_PLAY_EVERY_RUN=1`` keeps PyNN's behaviour for that check (checkpoints refuse it)."""
+    if os.environ.get("FLEMING_PLAY_EVERY_RUN") == "1":
+        return
+    from pyNN.neuron.standardmodels import electrodes
+    cls = electrodes.NeuronCurrentSource
+    if getattr(cls, "_fleming_play_once", False):
+        return
+    original = cls._update_iclamp
+
+    def _update_iclamp(self, iclamp, tstop):
+        played = self.__dict__.setdefault("_fleming_played", set())
+        if not self._is_playable or id(iclamp) not in played:
+            original(self, iclamp, tstop)
+            if self._is_playable:
+                played.add(id(iclamp))
+            return
+        iclamp.delay = 0.0
+        iclamp.dur = 1e12
+        iclamp.amp = 0.0
+        if not self._is_computed and tstop not in self._h_times.to_python():   # as PyNN does
+            ind = self._h_times.indwhere(">=", tstop)
+            if ind == -1:
+                ind = self._h_times.size()
+            amp_val = 0.0 if ind == 0.0 else self._h_amplitudes.x[int(ind) - 1]
+            self._h_times.insrt(ind, tstop)
+            self._h_amplitudes.insrt(ind, amp_val)
+
+    original_reset = cls._reset
+
+    def _reset(self):   # new vectors: their first play is a real one again
+        self.__dict__.pop("_fleming_played", None)
+        original_reset(self)
+
+    cls._update_iclamp = _update_iclamp
+    cls._reset = _reset
+    cls._fleming_play_once = True
+
+
+def _current_source_state():
+    """The step sources' vectors (they gain a breakpoint at every run) and a hash of the rest."""
+    arrays, digest, steps = {}, hashlib.sha256(), []
+    for i, src in enumerate(_current_sources()):
+        if not src._is_playable:
+            continue
+        t, y = src._h_times.as_numpy(), src._h_amplitudes.as_numpy()
+        if src._is_computed:
+            digest.update(np.ascontiguousarray(t).tobytes())
+            digest.update(np.ascontiguousarray(y).tobytes())
+        else:
+            arrays["cs_t%d" % i], arrays["cs_y%d" % i] = t.copy(), y.copy()
+            steps.append(i)
+    return arrays, {"n": len(_current_sources()), "step": steps, "computed_sha256": digest.hexdigest()}
 
 
 def clear_recordings(populations) -> None:
@@ -116,12 +240,25 @@ class Stepper:
         self._ctx_prev = None    # each neuron's last counted sample (crossings across chunks)
         self._delivered = None   # the segment written after the previous call
         self.k = 0
+        self._ckpt_dir = None    # where to save a checkpoint at the end of this call (a cmd asked)
+        self._resume = None      # the checkpoint this run continues from (runner.py step --resume)
+        self.resumed_k = None
+        resume_dir = os.environ.get("FLEMING_RESUME_DIR")
+        if resume_dir:
+            if not bounded:
+                self.fail("a checkpoint resumes bounded runs only")
+            with open(os.path.join(resume_dir, CKPT_JSON)) as fh:
+                self._resume = dict(json.load(fh), dir=resume_dir)
+            if self._resume.get("format") != CKPT_FORMAT:
+                self.fail("checkpoint %s: format %r, expected %r" % (resume_dir, self._resume.get("format"), CKPT_FORMAT))
+            self.resumed_k = int(self._resume["call_index"])
         self.set_drive(drive0)
         self.send({"type": "hello", "protocol": PROTOCOL, "pid": os.getpid(), "call0_ms": self.call0_ms,
                    "controller_period_ms": PERIOD_MS, "fs_hz": 1000.0 / self.rec_interval_ms, "dt_ms": self.dt,
                    "dbs": {"frequency_hz": 130.0, "pulse_width_ms": 0.06, "max_mA": MAX_MA},
                    "cortical_bias_nA": {"script": self.script_bias, "low": LOW_BIAS_NA, "now": self.bias},
-                   "drive": self.drive, "bounded": bounded, "beta": BETA_DESCRIPTION})
+                   "drive": self.drive, "bounded": bounded, "beta": BETA_DESCRIPTION,
+                   "resumed_from_call": self.resumed_k})
 
     # wire
     def send(self, msg: dict) -> None:
@@ -222,8 +359,124 @@ class Stepper:
             self.fail("amplitude_mA must be a number in 0..%g, got %r" % (MAX_MA, amp))
         if cmd.get("drive") is not None:
             self.set_drive(cmd["drive"])
+        if cmd.get("checkpoint") is not None:
+            if not self.bounded:
+                self.fail("checkpoints need a bounded run (the full-length DBS vectors are tens of GB)")
+            self._ckpt_dir = str(cmd["checkpoint"])
         self.k += 1
         return float(amp)
+
+    # checkpoints (the script calls these: patches/0004-checkpoints.patch)
+    def skip_call(self, index: int, g: dict) -> bool:
+        """At the top of the script's loop: True for the calls a resumed run already made. Before
+        the first call after the checkpoint, puts the run's state back (``resume_loop``)."""
+        if self._resume is None:
+            return False
+        if index <= self.resumed_k:
+            return True
+        if index != self.resumed_k + 1:
+            self.fail("resumed at call %d, expected %d" % (index, self.resumed_k + 1))
+        self.resume_loop(g)
+        return False
+
+    def end_of_call(self, index: int, g: dict) -> None:
+        """At the bottom of the script's loop: save a checkpoint if this call's cmd asked for one."""
+        if self._ckpt_dir is None:
+            return
+        path, self._ckpt_dir = self._ckpt_dir, None
+        import time
+        t0 = time.monotonic()
+        try:
+            files = self.save_checkpoint(path, index, g)
+        except Exception as e:  # noqa: BLE001 - the parent gets the reason, the run stops
+            self.fail("checkpoint at call %d failed: %s: %s" % (index, type(e).__name__, e))
+        self.send({"type": "checkpoint", "k": index, "path": path, "files": files,
+                   "save_s": round(time.monotonic() - t0, 3), "sim_t_ms": float(_h().t)})
+
+    def save_checkpoint(self, path: str, index: int, g: dict) -> dict:
+        if os.environ.get("FLEMING_PLAY_EVERY_RUN") == "1":
+            raise RuntimeError("FLEMING_PLAY_EVERY_RUN=1 runs can't be checkpointed (stepper.play_current_sources_once)")
+        h = _h()
+        os.makedirs(path, exist_ok=True)
+        ss = h.SaveState()
+        ss.save()
+        f = h.File(os.path.join(path, CKPT_NEURON))
+        ss.fwrite(f)
+        f.close()
+        ctl = self.controller
+        arrays = {name: np.asarray(g[name], dtype=float) for name in LOOP_ARRAYS}
+        arrays["dbs_t"] = g["DBS_times_neuron"].as_numpy().copy()
+        arrays["dbs_y"] = g["DBS_Signal_neuron"].as_numpy().copy()
+        arrays["gpe_t"] = np.vstack([v.as_numpy() for v in g["GPe_DBS_times_neuron"]])
+        arrays["gpe_y"] = np.vstack([v.as_numpy() for v in g["GPe_DBS_Signal_neuron"]])
+        arrays["ctx_prev"] = np.zeros(0) if self._ctx_prev is None else self._ctx_prev
+        arrays["state_history"] = np.asarray(ctl.state_history, dtype=float)
+        arrays["output_history"] = np.asarray(ctl.output_history, dtype=float)
+        arrays["sample_times"] = np.asarray(ctl.sample_times, dtype=float)
+        cs_arrays, cs_meta = _current_source_state()
+        arrays.update(cs_arrays)
+        np.savez(os.path.join(path, CKPT_NPZ), **arrays)
+        meta = {"current_sources": cs_meta, "format": CKPT_FORMAT, "call_index": int(index), "k": self.k, "t_ms": float(h.t),
+                "drive": self.drive, "bias_nA": self.bias, "ctx_off": self._ctx_off,
+                "ctx_prev_none": self._ctx_prev is None, "delivered": self._delivered,
+                "lfp_pending": self._lfp is not None,
+                "scalars": {name: (float(g[name]) if name in g else None) for name in LOOP_SCALARS}}
+        if meta["lfp_pending"]:
+            raise RuntimeError("an LFP chunk is pending at the end of the call")
+        with open(os.path.join(path, CKPT_JSON), "w") as fh:
+            json.dump(meta, fh)
+        return {name: os.path.getsize(os.path.join(path, name)) for name in (CKPT_NEURON, CKPT_NPZ, CKPT_JSON)}
+
+    def resume_current_sources(self) -> None:
+        """Before the checkpoint loads (in place of the steady state): give the step sources the
+        breakpoints the stopped run had added, so the play positions NEURON restores index the
+        same samples, and check the noise sources hold the same numbers."""
+        r = self._resume
+        want = r["current_sources"]
+        have = _current_sources()
+        if len(have) != want["n"]:
+            self.fail("%d current sources, the checkpoint had %d" % (len(have), want["n"]))
+        z = np.load(os.path.join(r["dir"], CKPT_NPZ), allow_pickle=False)
+        for i in want["step"]:
+            have[i]._h_times.from_python(z["cs_t%d" % i])
+            have[i]._h_amplitudes.from_python(z["cs_y%d" % i])
+        if _current_source_state()[1]["computed_sha256"] != want["computed_sha256"]:
+            self.fail("the noise sources hold other numbers than the checkpoint's run (seed or code changed)")
+
+    def resume_loop(self, g: dict) -> None:
+        """Put back what ``save_checkpoint`` wrote that NEURON's SaveState doesn't hold (the script
+        has already loaded ``neuron.bin`` in place of the steady state)."""
+        h = _h()
+        r = self._resume
+        if float(h.t) != float(r["t_ms"]):
+            self.fail("restored t = %r ms, the checkpoint was at %r ms" % (float(h.t), r["t_ms"]))
+        z = np.load(os.path.join(r["dir"], CKPT_NPZ), allow_pickle=False)
+        for name in LOOP_ARRAYS:
+            g[name] = z[name].copy()
+        for name, v in r["scalars"].items():
+            if v is not None:
+                g[name] = v
+        _fill(g["DBS_times_neuron"], z["dbs_t"])
+        _fill(g["DBS_Signal_neuron"], z["dbs_y"])
+        for vt, vy, t, y in zip(g["GPe_DBS_times_neuron"], g["GPe_DBS_Signal_neuron"], z["gpe_t"], z["gpe_y"]):
+            _fill(vt, t)
+            _fill(vy, y)
+        # the restore's stdinit recorded a sample at t = 0 into every recorder; the straight run
+        # had just cleared them all at the end of this call: clear them the same way
+        g["STN_Pop"].get_data("soma(0.5).v", clear=True)
+        clear_recordings([g[name] for name in ("Cortical_Pop", "Interneuron_Pop", "GPe_Pop", "GPi_Pop", "Thalamic_Pop")])
+        self.set_drive(r["drive"])
+        if self.bias != r["bias_nA"]:
+            self.fail("restored cortical bias %r nA, the checkpoint had %r" % (self.bias, r["bias_nA"]))
+        self.k = int(r["k"])
+        self._ctx_off = int(r["ctx_off"])
+        self._ctx_prev = None if r["ctx_prev_none"] else z["ctx_prev"].copy()
+        self._delivered = r["delivered"]
+        self._lfp = None
+        ctl = self.controller
+        ctl.state_history = z["state_history"].tolist()
+        ctl.output_history = z["output_history"].tolist()
+        ctl.sample_times = z["sample_times"].tolist()
 
 
 # What the script computes as its biomarker, for the hello message and the README.
@@ -278,6 +531,9 @@ def connect(cortical_pop, controller_call_times, dt: float, rec_interval_ms: flo
     stepper = Stepper(fd_in, fd_out, cortical_pop, float(controller_call_times[0]), dt, drive0,
                       rec_interval_ms, bounded)
     stepper.controller = ExternalController(stepper)
+    play_current_sources_once()
+    if stepper._resume is not None:
+        stepper.resume_current_sources()
     # NEURON's ParallelContext watchdog (default 20 s) aborts the process when simulated time
     # hasn't moved for that long, which also counts the time we block on the parent for the next
     # command; a slow or briefly starved parent then kills the model ("nrn_timeout t=..." and exit

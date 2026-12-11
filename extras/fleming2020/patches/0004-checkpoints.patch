@@ -1,0 +1,22 @@
+diff --git a/run_CBG_Model_Amplitude_Modulation_Controller.py b/run_CBG_Model_Amplitude_Modulation_Controller.py
+index 3931185..22dbf38 100644
+--- a/run_CBG_Model_Amplitude_Modulation_Controller.py
++++ b/run_CBG_Model_Amplitude_Modulation_Controller.py
+@@ -489,6 +489,8 @@ if __name__ == '__main__':
+ 	
+ 	# For loop to integrate the model up to each controller call
+ 	for controller_call_index, controller_call_time in enumerate(controller_call_times):
++		if FLEMING_STEP and fleming_step.skip_call(controller_call_index, globals()):
++			continue		# a resumed run (stepper.py): this call was made before the checkpoint
+ 		
+ 		# Integrate model to controller_call_time
+ 		run_until(controller_call_time-simulator.state.dt)
+@@ -571,6 +573,8 @@ if __name__ == '__main__':
+ 			STN_Pop.write_data(OUTPUT_ROOT+"/Controller_Simulations/Amp/"+controller_label+"/STN_Pop/"+write_index+"STN_Soma_v"+suffix+".mat", 'soma(0.5).v', clear=True)
+ 		
+ 		last_write_time = simulator.state.t
++		if FLEMING_STEP:
++			fleming_step.end_of_call(controller_call_index, globals())		# saves a checkpoint if the parent asked
+ 	
+ 	"""
+ 	# Write population membrane voltage data to file

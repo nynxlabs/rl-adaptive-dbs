@@ -12,7 +12,7 @@ install.sh). The model is the authors' scripts in ``.upstream/``, patched only b
     python runner.py run --dbs-mA 0|2.5 --out DIR --steady-state FILE [--seed 0] [--runtime-ms 32000] [--timeout-s S]
     python runner.py pair --out DIR [--seed 0] [--runtime-ms 32000] [--dbs-mA 2.5] [--timeout-s S] [--reuse]
     python runner.py pulses --out DIR --schedule FILE [--seed 0] [--runtime-ms MS] [--rec-interval-ms 0.1] [--timeout-s S] [--reuse]
-    python runner.py step --out DIR --steady-state FILE --fds IN,OUT [--seed 0] [--runtime-ms MS] [--drive0 high] [--unbounded]
+    python runner.py step --out DIR --steady-state FILE --fds IN,OUT [--seed 0] [--runtime-ms MS] [--drive0 high] [--unbounded] [--resume CKPT]
 
 ``pair`` = the authors' steady state (6 s), then DBS off and open-loop DBS from it, side by
 side, same seed. The network is the published (parkinsonian) one; the authors' code has no
@@ -340,24 +340,34 @@ def _parent_death_kills_me() -> None:
 
 
 def step(out: Path, steady: Path, fds: tuple, seed: int = 0, runtime_ms: float = 32000.0, drive0="high",
-         bounded: bool = True) -> None:
+         bounded: bool = True, resume: Path | None = None) -> None:
     """Replace this process with the DBS script, stepped by the caller over ``fds`` (never returns).
 
     ``fds`` = (fd the model reads commands from, fd it writes observations to), both inherited from
     the caller. ``drive0`` holds from the steady state on (through the 2.02 s before the first call).
     ``bounded`` sets FLEMING_BOUNDED_MEMORY (stepper.py): memory stays flat however long the run.
+    ``resume``: a checkpoint folder (stepper.py § Checkpoints) to continue from; its NEURON state
+    is loaded where the script loads the steady state (``steady`` is then unused).
     The model's own output goes to this process's stdout.
     """
     check_drive(drive0)
     fd_in, fd_out = (int(x) for x in fds)
     require_current_patches()
     out = workdir(out)
-    shutil.copyfile(steady, out / "steady_state.bin")
+    if resume is not None:
+        if not bounded:
+            raise ValueError("a checkpoint resumes bounded runs only")
+        resume = Path(resume).resolve()
+        shutil.copyfile(resume / "neuron.bin", out / "steady_state.bin")
+    else:
+        shutil.copyfile(steady, out / "steady_state.bin")
     env = {"FLEMING_STEP_FDS": f"{fd_in},{fd_out}", "FLEMING_STEP_DRIVE0": json.dumps(drive0),
            "FLEMING_GLUE_DIR": str(HERE), "FLEMING_RUNTIME_MS": repr(float(runtime_ms)),
            "FLEMING_OUTPUT_DIR": str(out / "output")}
     if bounded:
         env["FLEMING_BOUNDED_MEMORY"] = "1"
+    if resume is not None:
+        env["FLEMING_RESUME_DIR"] = str(resume)
     _write_constant_drive(out, env)
     (out / "output" / "Controller_Simulations" / "Amp" / STEP_LABEL / "STN_Pop").mkdir(parents=True, exist_ok=True)
     for fd in (fd_in, fd_out):
@@ -668,6 +678,7 @@ def main(argv: list[str]) -> int:
     t.add_argument("--runtime-ms", type=float, required=True)
     t.add_argument("--drive0", type=json.loads, default='"high"', help='JSON: "high", "low" or a bias in nA')
     t.add_argument("--unbounded", action="store_true", help="the script's full-length DBS vectors and recordings")
+    t.add_argument("--resume", type=Path, default=None, help="continue from this checkpoint folder (stepper.py)")
     n = sub.add_parser("reanalyse", help="recompute run.json / result.json from saved raw.npz (no simulation)")
     n.add_argument("--out", type=Path, required=True, help="a pair folder")
     n.add_argument("--psd", type=json.loads, default={})
@@ -701,7 +712,8 @@ def main(argv: list[str]) -> int:
         (a.out / "run.json").write_text(json.dumps(info))
         print(f"DBS {a.dbs_mA} mA: beta peak {info['beta_peak_hz']:.0f} Hz, 22-30 Hz mean {info['mean_22_30']:.3g} V^2/Hz")
     elif a.cmd == "step":
-        step(a.out, a.steady_state, tuple(a.fds.split(",")), a.seed, a.runtime_ms, a.drive0, bounded=not a.unbounded)
+        step(a.out, a.steady_state, tuple(a.fds.split(",")), a.seed, a.runtime_ms, a.drive0, bounded=not a.unbounded,
+             resume=a.resume)
     elif a.cmd == "reanalyse":
         result = reanalyse(a.out, a.psd)
         off = result["conditions"]["dbs_off"]
