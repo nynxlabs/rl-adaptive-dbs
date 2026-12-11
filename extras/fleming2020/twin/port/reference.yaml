@@ -90,6 +90,22 @@ tiers:
     status: pending
     pointers: ["extras/fleming2020/twin/PARITY.md:29-75 (pre-registration)"]
 
+  - id: extra_drive_levels
+    name: "cortical drive vs firing rate and LFP peak (not pre-registered)"
+    what: "twin float64, 8 seeds, 5 s DBS off at each bias, against the NEURON calibration in the selftuning branch's ledger (dev.s2_drive_levels)"
+    command: "twin/.venv/bin/python twin/studies/drive_levels.py"
+    result: "cortical rates match NEURON's at 0.215/0.218/0.220 nA (10.4 vs 10.4, 13.2 vs 13.0-13.4, 14.9 vs 15.1 spikes/s); LFP peaks match at 0.218 nA and up; at 0.215 nA the twin's peak is 15 Hz where NEURON's is 10-11 Hz"
+    status: done
+    pointers: ["extras/fleming2020/twin/studies/README.md"]
+
+  - id: extra_table2_logs
+    name: "scenario 2 vs the stopped Table 2 run's NEURON logs (not pre-registered)"
+    what: "twin float32, 8 seeds, 0.218 nA low drive, the selftuning branch's own controllers (off, self-tuning, P10, P40), scored over 0-64.3 s against NEURON seed 0's logs"
+    command: "twin/.venv/bin/python twin/studies/selftuning_s2.py --seeds 8 --low 0.218 --duration-s 64.3 --dtype f32; twin/.venv/bin/python twin/studies/compare_table2.py"
+    result: "NEURON vs twin mean [range]: MSE % self-tuning 31.7 vs 29.8 [27.4, 32.7], P10 47.2 vs 40.8 [37.3, 48.3], P40 34.1 vs 29.1 [26.3, 31.8]; power inside the twin's range except P10, 1 % above it (6.05 vs 5.63-5.99 uW). NEURON's DBS-off run reads above all 8 twin seeds in 0-10 s (0.080 vs 0.067-0.077 uV), which lifts its P10/P40 MSE %; one NEURON seed can't tell chance from bias"
+    status: done
+    pointers: ["extras/fleming2020/twin/studies/README.md"]
+
   - id: speed
     name: "throughput table"
     what: "wall time per 20 ms controller step and simulated ms per wall second (all copies together), with peak GPU memory, per copy count and precision; one 20 ms chunk to compile, then the median of timed chunks; DBS off, past the SynNoise window"
