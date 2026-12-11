@@ -62,12 +62,23 @@ def patches() -> list[Path]:
     return sorted(PATCHES.glob("*.patch")) if PATCHES.exists() else []
 
 
-def patch_digest() -> str:
-    """sha256 over every patch's name and bytes, in apply order."""
+def patch_digest(names=None) -> str:
+    """sha256 over every patch's name and bytes, in apply order (only those in ``names``, if given)."""
     h = hashlib.sha256()
     for p in patches():
-        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+        if names is None or p.name in names:
+            h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
     return h.hexdigest()
+
+
+def patch_files(p: Path) -> set:
+    """Upstream paths a patch touches (its ``--- a/`` and ``+++ b/`` headers)."""
+    out = set()
+    for line in p.read_text().splitlines():
+        for pre in ("--- a/", "+++ b/"):
+            if line.startswith(pre):
+                out.add(line[len(pre):].strip())
+    return out
 
 
 def patches_current() -> bool:
@@ -76,6 +87,21 @@ def patches_current() -> bool:
         return json.loads(APPLIED.read_text()).get("sha256") == patch_digest()
     except (OSError, ValueError):
         return False
+
+
+def patches_current_except(files) -> bool:
+    """True when .upstream/ is current for everything but ``files``: every applied patch is unchanged
+    in ``patches/``, and every patch not applied touches only ``files``. A run that reads none of
+    ``files`` (a steady state never reads the DBS scripts) is then the same as at the current patches."""
+    try:
+        applied = json.loads(APPLIED.read_text())
+    except (OSError, ValueError):
+        return False
+    names = list(applied.get("patches", []))
+    have = {p.name for p in patches()}
+    if not set(names) <= have or applied.get("sha256") != patch_digest(names):
+        return False
+    return all(patch_files(p) <= set(files) for p in patches() if p.name not in names)
 
 
 def apply_patches() -> None:

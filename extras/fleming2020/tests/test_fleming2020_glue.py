@@ -116,6 +116,29 @@ def test_patch_content_is_part_of_the_cache_keys(tmp_path, monkeypatch):
         runner.steady_state(tmp_path / "ss", seed=0)
 
 
+def test_steady_state_ignores_unapplied_patches_to_the_dbs_scripts_only(tmp_path, monkeypatch):
+    """A steady state never reads the DBS scripts: a new patch touching only them doesn't make it
+    stale, a new patch touching anything else does, and a changed applied patch always does."""
+    import runner
+    applied = tmp_path / "applied.json"
+    pdir = tmp_path / "patches"
+    pdir.mkdir()
+    a = pdir / "0001-a.patch"
+    a.write_text("--- a/Global_Variables.py\n+++ b/Global_Variables.py\n")
+    monkeypatch.setattr(fetch, "PATCHES", pdir)
+    monkeypatch.setattr(fetch, "APPLIED", applied)
+    applied.write_text(json.dumps({"sha256": fetch.patch_digest(), "patches": ["0001-a.patch"]}))
+    dbs_only = pdir / "0002-dbs.patch"
+    dbs_only.write_text("--- a/%s\n+++ b/%s\n" % (runner.DBS_SCRIPT, runner.DBS_SCRIPT))
+    assert not fetch.patches_current() and fetch.patches_current_except(runner.DBS_SCRIPTS)
+    other = pdir / "0003-other.patch"
+    other.write_text("--- a/Global_Variables.py\n+++ b/Global_Variables.py\n")
+    assert not fetch.patches_current_except(runner.DBS_SCRIPTS)
+    other.unlink()
+    a.write_text(a.read_text() + "\n")
+    assert not fetch.patches_current_except(runner.DBS_SCRIPTS)
+
+
 def test_pair_reuses_only_a_matching_identity(tmp_path, monkeypatch):
     import runner
 

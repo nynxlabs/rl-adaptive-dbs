@@ -9,6 +9,7 @@
 # Pauses: scruff freezes the job's cgroup for dev work. Nothing here reads the wall clock (the runner
 # gets no timeout; the DBS script runs in-process via twin/neuron_net.py), and `scruff timeout` (per
 # steady state and per run) stops its clock while paused, so a paused job carries on where it was.
+# Patches: steady states need .upstream current except for the DBS scripts (runner.py checks it).
 # Stops: steady_state.json (the runner's stamp) and dbs.npz are written last, so they exist only for
 # finished work. A rerun skips that and redoes the rest.
 # FLEMING_C_DRY=1 prints what would run instead of running it.
@@ -32,21 +33,27 @@ make_ss() {  # seed
   mkdir -p "$dir"
   local t0; t0=$(date +%s)
   scruff timeout 3h .venv/bin/python -I runner.py steady-state --out "$dir" --seed "$s" > "$dir.log" 2>&1
-  echo "$(date -Is) rc=$? $(( $(date +%s) - t0 ))s (wall, paused time included) ss$s"
+  local rc=$?
+  echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) ss$s"
 }
 one() {  # seed, kind, controller
   local s=$1 kind=$2 ctl=$3 name=$2-s$1 out=$OUT/c/$2-s$1
   [[ -f $out/dbs.npz ]] && { echo "skip $name"; return 0; }
   if [[ $DRY == 1 ]]; then echo "run $name ($(ss_dir "$s"), $ctl)"; return 0; fi
   [[ -f $(ss_dir "$s")/steady_state.json ]] || { echo "no steady state for $name"; return 1; }
+  [[ $(cat .upstream/.applied-patches.json) == "$APPLIED0" ]] || { echo "refusing $name: .upstream's patches changed since the job started"; return 1; }
   rm -rf "$out"; mkdir -p "$out"
   local t0; t0=$(date +%s)
   scruff timeout 4h .venv/bin/python -I twin/neuron_net.py dbs --out "$out" --seed "$s" --ss "$(ss_dir "$s")/steady_state.bin" \
     --controller "$ctl" --runtime-ms 3520 > "$out/log.txt" 2>&1
-  echo "$(date -Is) rc=$? $(( $(date +%s) - t0 ))s (wall, paused time included) $name"
+  local rc=$?
+  echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) $name"
 }
-export -f ss_dir make_ss one; export OUT OLD_SS DRY
-echo "$(date -Is) seeds $FIRST..$LAST, $WIDTH at a time"
+# DBS runs use .upstream's DBS script as applied (the runs kept from the first design used patches
+# 0001-0002): every run of this job must see the same, so the job pins what it found at start.
+APPLIED0=$(cat .upstream/.applied-patches.json)
+export -f ss_dir make_ss one; export OUT OLD_SS DRY APPLIED0
+echo "$(date -Is) seeds $FIRST..$LAST, $WIDTH at a time; .upstream patches: $APPLIED0"
 seq "$FIRST" "$LAST" | xargs -P "$WIDTH" -I{} bash -c 'make_ss {}'
 for s in $(seq "$FIRST" "$LAST"); do
   printf '%s ol constant:2.5\n%s cl pi\n' "$s" "$s"

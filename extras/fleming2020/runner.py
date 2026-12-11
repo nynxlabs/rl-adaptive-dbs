@@ -178,10 +178,11 @@ def _files_patches_create() -> set:
     return created
 
 
-def require_current_patches() -> None:
+def require_current_patches(unread=()) -> None:
     """Cache keys hash patches/ as it is now, so refuse to simulate unless .upstream/ holds exactly
-    those patches; otherwise old-patch output would be stamped with the new patches' hash."""
-    if not fetch.patches_current():
+    those patches; otherwise old-patch output would be stamped with the new patches' hash. A run that
+    never reads the files ``unread`` only needs the patches touching anything else to be applied."""
+    if not (fetch.patches_current_except(unread) if unread else fetch.patches_current()):
         raise RuntimeError("patches/ changed since they were applied to .upstream/: run install.sh")
 
 
@@ -249,7 +250,9 @@ def steady_state(out: Path, seed: int = 0, timeout_s: float | None = None) -> Pa
     """The authors' steady-state run (6 s, constant beta-level bias, no DBS) -> out/steady_state.bin."""
     out = Path(out)
     ss, stamp = out / "steady_state.bin", out / "steady_state.json"
-    require_current_patches()  # the key reads .upstream/ as patched: only trust it at the current patches
+    # the key reads .upstream/ as patched, minus the DBS scripts a steady state never runs: only
+    # trust it when everything else is at the current patches
+    require_current_patches(unread=DBS_SCRIPTS)
     key = _ss_key(seed)
     if ss.exists() and stamp.exists() and json.loads(stamp.read_text()).get("key") == key:
         return ss
