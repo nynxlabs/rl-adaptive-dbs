@@ -50,11 +50,13 @@ NEURON's SaveState indexes play items by position, so their list must look the s
 checkpoint loads as when it was saved: stepped runs play each current source once
 (``play_current_sources_once``), and a resume first gives the step sources the breakpoints the
 stopped run had added (``resume_current_sources``).
-Two more things the restore relies on, checked in small reproductions (see README § Checkpoints):
-after the steady state loads, the striatal spike sources (VecStim) send no more spikes once their
-pending one is out, and the noise currents no longer play, in the straight run and the resumed one
-alike; and recorders keep their 0.5 ms grid across a restore (the sample ``stdinit`` adds at t = 0
-is cleared, as the script clears every call's recordings).
+The spike sources (PyNN's VecStim) are put back where they were in their spike trains after the
+script re-plays them (``resume_loop``; install.sh adds the accessors), and recorders keep their
+0.5 ms grid across a restore (the sample ``stdinit`` adds at t = 0 is cleared, as the script
+clears every call's recordings). The thalamic cells' sodium and T-type currents carry one value
+each from step to step outside SaveState (``CARRIED_ASSIGNED``); ``resume_loop`` recomputes it
+from the restored voltage. The cells' ``SynNoise`` draws from NEURON's random generator, whose
+state SaveState doesn't hold, but only from 50 to 250 ms of the steady-state build.
 
 The windowed vectors hold the same samples on the dt grid as the full ones, but NEURON reads them
 differently: ``Vector.play(..., continuous=1)`` advances through a full vector by one queued event
@@ -211,6 +213,42 @@ def _current_source_state():
             arrays["cs_t%d" % i], arrays["cs_y%d" % i] = t.copy(), y.copy()
             steps.append(i)
     return arrays, {"n": len(_current_sources()), "step": steps, "computed_sha256": digest.hexdigest()}
+
+
+def _vecstims():
+    return list(_h().List("VecStim"))
+
+
+def _vecstim_state() -> np.ndarray:
+    """Each spike source's place in its spike train (index, etime): (n, 2)."""
+    try:
+        return np.array([[v.get_index(), v.get_etime()] for v in _vecstims()], dtype=float).reshape(-1, 2)
+    except AttributeError:
+        raise RuntimeError("PyNN's VecStim has no checkpoint accessors: re-run extras/fleming2020/install.sh") from None
+
+
+# SaveState keeps only the STATE variables of a mechanism without a NET_RECEIVE block. These two
+# (the thalamic cells') also carry a value from one step to the next in a plain ASSIGNED one: the
+# state update sets it from the new voltage (``settables(v)``) and the next step's current reads it.
+# Python can't reach it (not RANGE), so after a restore we recompute it the way the state update
+# does, from the restored voltage. tests/test_fleming2020_glue.py scans the authors' .mod files so a
+# new one of these can't go unnoticed.
+CARRIED_ASSIGNED = {"thalamic_i_na_k": ("settables", ("m_inf",)), "thalamic_i_t": ("settables", ("p_inf",))}
+
+
+def recompute_carried_assigned() -> int:
+    """Set every ``CARRIED_ASSIGNED`` value from its segment's (restored) voltage; returns the count."""
+    h, n = _h(), 0
+    for sec in h.allsec():
+        for seg in sec:
+            for mech in seg:
+                proc = CARRIED_ASSIGNED.get(mech.name())
+                if proc is None:
+                    continue
+                getattr(h, "setdata_" + mech.name())(seg.x, sec=sec)
+                getattr(h, "%s_%s" % (proc[0], mech.name()))(seg.v)
+                n += 1
+    return n
 
 
 def clear_recordings(populations) -> None:
@@ -418,6 +456,7 @@ class Stepper:
         arrays["state_history"] = np.asarray(ctl.state_history, dtype=float)
         arrays["output_history"] = np.asarray(ctl.output_history, dtype=float)
         arrays["sample_times"] = np.asarray(ctl.sample_times, dtype=float)
+        arrays["vecstim"] = _vecstim_state()
         cs_arrays, cs_meta = _current_source_state()
         arrays.update(cs_arrays)
         np.savez(os.path.join(path, CKPT_NPZ), **arrays)
@@ -466,6 +505,20 @@ class Stepper:
         for vt, vy, t, y in zip(g["GPe_DBS_times_neuron"], g["GPe_DBS_Signal_neuron"], z["gpe_t"], z["gpe_y"]):
             _fill(vt, t)
             _fill(vy, y)
+        # The script re-plays every spike source after loading the state (the restored vector
+        # pointers belong to the stopped process), and PyNN's VecStim takes a play as a new train:
+        # at its next 1 ms ping it would restart at the first spike after now and queue it again
+        # next to the restored pending one. Put each back where it was instead.
+        vs, saved = _vecstims(), z["vecstim"]
+        if len(vs) != len(saved):
+            self.fail("%d spike sources, the checkpoint had %d" % (len(vs), len(saved)))
+        try:
+            for v, (index, etime) in zip(vs, saved):
+                v.set_state(float(index), float(etime))
+        except AttributeError:
+            self.fail("PyNN's VecStim has no checkpoint accessors: re-run extras/fleming2020/install.sh")
+        if recompute_carried_assigned() == 0:
+            self.fail("no thalamic mechanisms found to recompute after the restore (model changed?)")
         # the restore's stdinit recorded a sample at t = 0 into every recorder; the straight run
         # had just cleared them all at the end of this call: clear them the same way
         g["STN_Pop"].get_data("soma(0.5).v", clear=True)

@@ -25,6 +25,26 @@ for f in common/control.py neuron/__init__.py neuron/simulator.py neuron/standar
 done
 find "$PYNN" -name '__pycache__' -prune -exec rm -rf {} +
 
+# Ours: accessors on PyNN's VecStim (the spike sources), so a checkpoint can save and put back
+# where each one is in its spike train (stepper.py § Checkpoints). Functions only: the
+# mechanism's state and behaviour are unchanged.
+if ! grep -q 'fleming2020 checkpoint accessors' "$PYNN/neuron/nmodl/vecstim.mod"; then
+    cat >> "$PYNN/neuron/nmodl/vecstim.mod" <<'NMODL'
+
+: fleming2020 checkpoint accessors (rl-adaptive-dbs extras/fleming2020/install.sh)
+FUNCTION get_index() {
+    get_index = index
+}
+FUNCTION get_etime() (ms) {
+    get_etime = etime
+}
+PROCEDURE set_state(i, e (ms)) {
+    index = i
+    etime = e
+}
+NMODL
+fi
+
 # Step 2: compile mechanisms
 (cd "$PYNN/neuron/nmodl" && "$VENV/bin/nrnivmodl" >/dev/null)
 (cd "$HERE/.upstream" && "$VENV/bin/nrnivmodl" >/dev/null)

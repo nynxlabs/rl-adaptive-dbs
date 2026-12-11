@@ -398,7 +398,9 @@ A checkpoint after step `k` holds:
 **Random numbers.** The model draws all of them while it builds the network (numpy's global
 RNG, seeded by `_boot.py`: the membrane-noise vectors; fixed seeds for connectivity and
 weights), none while stepping; a resumed run rebuilds the network from the same seed, so it holds
-the same numbers. The plant and the self-tuning controller draw none. (The mock plant's RNG
+the same numbers. The one draw at run time is the cells' `SynNoise` (NMODL `normrand`, NEURON's
+own generator, which `SaveState` doesn't hold), and it is switched on only from 50 to 250 ms of
+the steady-state build. The plant and the self-tuning controller draw none. (The mock plant's RNG
 state is saved in full.)
 
 **Resuming.** `FlemingPlant.load_checkpoint` starts the model with `runner.py step --resume`: it
@@ -428,20 +430,36 @@ after calls 0, 1 and 3 identical to the straight run) and in the full model (§ 
 speed and memory, *Checkpoints*). `FLEMING_PLAY_EVERY_RUN=1` keeps PyNN's re-plays, for that
 check; such a run can't save a checkpoint.
 
-Two more properties of the authors' code the restore relies on, both checked in small NEURON
-reproductions with the same PyNN overlay:
+**Spike sources are put back in place.** The restore brings back each striatal spike source's
+(PyNN's VecStim) place in its spike train, but also its pointer to the spike-time vector, which
+belonged to the stopped process; the script re-plays every source right after loading the state
+(as it does after the steady state), which fixes the pointer, and PyNN's VecStim takes a play as a
+new train: at its next 1 ms ping it restarts at the first spike after now and queues it, next to
+the pending one the restore brought back, and the train runs doubled from there. So `install.sh`
+adds two accessors to PyNN's `vecstim.mod` (functions only: the mechanism's state and behaviour
+are unchanged), a checkpoint saves each source's place, and a resume puts it back after the
+re-play. (Without that, a resumed run matched the unbroken one for two controller periods and
+then drifted, about 2e-4 relative in beta ARV by the third.)
 
-- **Recorders keep their grid.** After a `SaveState` restore mid-run, 0.5 ms recorders sample at
-  the same times as an unbroken run, with identical values; the one extra sample `stdinit` puts
-  in each recorder is cleared, as the script clears every call's recordings.
-- **Spike sources stop after a restore.** A `SpikeSourceArray` (PyNN's VecStim) sends the one
-  spike it had pending when the state was saved, then no more: the restore brings back its spike
-  index and a pointer into the old process's memory, and the script's `spike_times` reset after
-  loading leaves it waiting for a ping that never comes. So, in the authors' DBS script, the
-  striatal spike sources fall silent once their first spike after the steady state is out
-  (found in a minimal reproduction of the script's load sequence; not yet checked in the full
-  model), as the membrane noise does (§ Running). A resumed run is in the same state as the
-  unbroken one, so this doesn't break resuming; it's the published model's behaviour either way.
+**Recorders keep their grid.** After a `SaveState` restore mid-run, 0.5 ms recorders sample at
+the same times as an unbroken run, with identical values (checked in a small NEURON reproduction
+with the same PyNN overlay); the one extra sample `stdinit` puts in each recorder is cleared, as
+the script clears every call's recordings.
+
+**Two thalamic values are recomputed.** `SaveState` keeps a mechanism's STATE variables only
+(unless it has a NET_RECEIVE block). Two of the authors' mechanisms carry one more value from
+step to step in a plain ASSIGNED variable: the thalamic sodium current's `m_inf`
+(`Thalamic_I_Na_K.mod`) and the T-type calcium current's `p_inf` (`Thalamic_I_T.mod`). The state
+update sets each from the new voltage (`settables(v)`) and the next step's current reads it. After
+a restore they hold what `finitialize` gave them, so the first step after a resume used stale
+values: the 100 thalamic cells drifted (0.25 mV after one controller period, 0.43 mV after two),
+while the STN-side observations still matched bit for bit. So a resume calls each mechanism's own
+`settables` with the restored voltage (`stepper.recompute_carried_assigned`), which gives the
+values the unbroken run had. A test scans the authors' `.mod` files for this pattern, so a model
+change that adds one fails instead of drifting, and another restores a single thalamic cell with
+and without the recompute (identical to the unbroken run with it, different without). The
+authors' own steady-state load has the same one-step glitch, at t = 6000 ms; we keep it, as
+published, in both unbroken and resumed runs.
 
 **Proof** (seed 0, scenario 2 with the self-tuning controller, shortened): see § Smoke results,
 speed and memory, *Checkpoints*.

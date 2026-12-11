@@ -62,7 +62,8 @@ def test_fetch_is_at_the_pin_with_gpl3_license():
 @needs_upstream
 def test_patches_are_applied_and_minimal():
     names = [p.name for p in fetch.patches()]
-    assert names == ["0001-runnable-dbs-off.patch", "0002-pulse-schedule.patch", "0003-external-stepping.patch"]
+    assert names == ["0001-runnable-dbs-off.patch", "0002-pulse-schedule.patch", "0003-external-stepping.patch",
+                     "0004-checkpoints.patch"]
     changed = subprocess.run(["git", "diff", "--name-only"], cwd=fetch.UPSTREAM, capture_output=True,
                              text=True, check=True).stdout.split()
     assert sorted(changed) == ["run_CBG_Model_Amplitude_Modulation_Controller.py", "run_CBG_Model_to_SS.py"]
@@ -385,3 +386,94 @@ def test_a_resumed_stepper_skips_the_calls_done_then_steps_every_call():
     fresh = stepper.Stepper.__new__(stepper.Stepper)
     fresh._resume, fresh._resume_loaded = None, False
     assert not any(fresh.skip_call(i, {}) for i in range(3))
+
+
+def _mod_block(src, name):
+    m = re.search(r"\b" + name + r"\b[^{\n]*\{", src)
+    if not m:
+        return ""
+    i, depth = m.end(), 1
+    while depth:
+        depth += {"{": 1, "}": -1}.get(src[i], 0)
+        i += 1
+    return src[m.end():i - 1]
+
+
+def _carried_assigned(mod_text):
+    """ASSIGNED variables SaveState misses that carry a value into the next step: not RANGE, ion,
+    POINTER or GLOBAL, read in BREAKPOINT but never set there (so set by the state update)."""
+    src = re.sub(r"COMMENT.*?ENDCOMMENT", "", re.sub(r":[^\n]*", "", mod_text), flags=re.S)
+    if "NET_RECEIVE" in src:                      # SaveState keeps the whole parameter array
+        return set()
+    neuron = _mod_block(src, "NEURON")
+    declared = set(re.findall(r"\w+", " ".join(re.findall(
+        r"\b(?:RANGE|NONSPECIFIC_CURRENT|ELECTRODE_CURRENT|GLOBAL|POINTER|USEION)\b([^\n]*)", neuron))))
+    names = re.sub(r"\([^)]*\)|<[^>]*>", "", _mod_block(src, "ASSIGNED"))   # drop units and limits
+    assigned = set(re.findall(r"[A-Za-z_]\w*", names)) - {"v", "t", "dt", "celsius", "area", "diam"}
+    bp = re.sub(r"\bSOLVE\s+\w+(\s+METHOD\s+\w+)?", "", _mod_block(src, "BREAKPOINT"))
+    set_here = set(re.findall(r"^\s*(\w+)\s*=", bp, re.M))
+    read = set(re.findall(r"\w+", re.sub(r"^\s*\w+\s*=", "", bp, flags=re.M)))
+    return {a for a in assigned - declared if a in read and a not in set_here}
+
+
+def test_carried_assigned_scan_finds_the_thalamic_pattern():
+    mod = ("NEURON { SUFFIX x\n USEION na WRITE ina\n RANGE g }\nASSIGNED { v ina m_inf h_inf }\n"
+           "STATE { h }\nBREAKPOINT { SOLVE s METHOD cnexp\n ina = g*m_inf*h*v }\n"
+           "DERIVATIVE s { rates(v)\n h' = (h_inf - h) }\n")
+    assert _carried_assigned(mod) == {"m_inf"}
+    assert _carried_assigned(mod.replace("RANGE g", "RANGE g, m_inf")) == set()
+    assert _carried_assigned(mod + "NET_RECEIVE (w) { }\n") == set()
+
+
+@needs_upstream
+def test_every_carried_assigned_value_is_recomputed_after_a_restore():
+    import stepper  # noqa: PLC0415
+    found = {}
+    for mod in sorted(fetch.UPSTREAM.glob("*.mod")):
+        carried = _carried_assigned(mod.read_text())
+        if carried:
+            suffix = re.search(r"\b(?:SUFFIX|POINT_PROCESS)\s+(\w+)", mod.read_text()).group(1)
+            found[suffix] = carried
+    assert found == {name: set(v[1]) for name, v in stepper.CARRIED_ASSIGNED.items()}
+
+
+@needs_upstream
+def test_a_restored_thalamic_cell_steps_on_exactly_with_the_recompute():
+    pytest.importorskip("neuron")
+    lib = fetch.UPSTREAM / "x86_64" / ".libs" / "libnrnmech.so"
+    if not lib.exists():
+        pytest.skip("mechanisms not compiled (run install.sh)")
+    code = r'''
+import sys
+sys.path.insert(0, sys.argv[2])
+from neuron import h
+import stepper
+h.nrn_load_dll(sys.argv[1])
+s = h.Section(name="thal")
+for m in ("thalamic_i_leak", "thalamic_i_na_k", "thalamic_i_t"):
+    s.insert(m)
+stim = h.IClamp(s(0.5)); stim.delay, stim.dur, stim.amp = 5, 1e9, 0.002
+h.dt = 0.01
+def run(n):
+    for _ in range(n):
+        h.fadvance()
+def trace(n):
+    out = []
+    for _ in range(n):
+        h.fadvance(); out.append(s(0.5).v)
+    return out
+h.finitialize(-65); run(3000)
+ss = h.SaveState(); ss.save()
+straight = trace(3000)
+out = {}
+for recompute in (False, True):
+    h.finitialize(-65); ss.restore()
+    if recompute:
+        assert stepper.recompute_carried_assigned() == 2
+    out[recompute] = trace(3000)
+print(out[True] == straight, out[False] == straight)
+'''
+    res = subprocess.run([sys.executable, "-c", code, str(lib), str(HERE)], capture_output=True, text=True,
+                         timeout=120, cwd=HERE)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.split()[-2:] == ["True", "False"], res.stdout
