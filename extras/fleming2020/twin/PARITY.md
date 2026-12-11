@@ -165,3 +165,47 @@ statistics. float32 trajectories leave float64's within ~60 ms (step (b)), so th
 effectively independent samples of the same process; in 32 of 33 metric tests float32 is
 equivalent to float64, and the one inconclusive interval contains 0. Whether float32 passes
 against NEURON is decided by the NEURON runs, by the same rules.
+
+## Speed
+
+One machine: RTX 3070 (8 GB, shared with the Windows desktop), Ryzen 9 5900XT (16 cores),
+WSL2. `parity/speed.py`: each configuration in its own process, one 20 ms chunk (2000 steps) to
+compile, then the median of timed chunks; DBS off, past the SynNoise window. "sim ms/s" is
+simulated milliseconds per wall second summed over all copies. GPU runs went through scruff's
+test lane with `--gpu`, one at a time.
+
+| Copies | float64: wall per 20 ms | float64: sim ms/s | float64: peak VRAM | float32: wall per 20 ms | float32: sim ms/s | float32: peak VRAM |
+|---|---|---|---|---|---|---|
+| 1 | 2.36 s | 8.5 | 0.10 GB | 0.29 s | 70 | 0.10 GB |
+| 12 | 3.62 s | 66 | 0.12 GB | 0.54 s | 448 | 0.11 GB |
+| 64 | 5.88 s | 218 | 0.34 GB | 0.91 s | 1,408 | 0.18 GB |
+| 256 | 12.6 s | 406 | 0.97 GB | 2.80 s | 1,829 | 0.53 GB |
+| 512 | 27.9 s | 367 | 1.9 GB | | | |
+| 1,024 | 51.2 s | 400 | 3.9 GB | 12.0 s | 1,705 | 2.1 GB |
+| 1,280 (float64 max) | 62.4 s | 410 | 4.9 GB | | | |
+| 2,048 | out of memory | | | 23.6 s | 1,735 | 4.2 GB |
+| 2,560 (float32 max) | | | | 29.5 s | 1,735 | 5.2 GB |
+
+Rows from 1,024 up ran with `XLA_PYTHON_CLIENT_PREALLOCATE=true`, which `speed.py` now sets.
+With the pool growing on demand (scruff's `--gpu` default), steps got 25-50x slower once the pool
+passed ~4 GB under WSL2 (float64 1,024 copies: 353 s per 20 ms; float32 2,048: 715 s): run big
+batches with preallocation. The next sizes up (float64 1,536, float32 3,072) run out of memory on
+a ~4 GB single allocation; smaller chunks would fit more copies, but throughput is flat from ~256
+copies, so more copies buy breadth, not speed.
+
+**float32 vs float64.** float32 is 8x faster for one copy and 4.5x at 256 copies. The 3070's FP64
+rate is 1/64 of its FP32 rate; the gap is smaller than that because much of a step is memory
+traffic and gathers, not arithmetic. float32's accuracy: see (a), (b) and (c) above.
+
+**JAX on the CPU** (`speed.py --cpu`, XLA step, no GPU kernel, nynxbox CPU under its usual load,
+load average ~15): float64 17.9 sim ms/s for one copy, 12.9 for 12; float32 26.0 and 20.2. One
+copy on the CPU is faster than one on the GPU (8.5); batching on the CPU doesn't help. JAX has
+CPU wheels for Apple Silicon, so the twin should run there too, untested.
+
+**NEURON, same machine.** One run of our step (b) harness (seed 0, recording probes and spikes),
+under the same load: 100 ms in 164 s, 300 ms in 606 s, about 0.45-0.5 sim ms/s (setup included;
+the step (c) DBS runs agree: 53 min didn't reach 3.52 s). The live 12-run Table 2 job does about
+6.5 sim ms/s machine-wide (nynx's figure, not measured here). Per run, the GPU twin at 256
+float32 copies (7.1 sim ms/s per copy) is ~15x one NEURON run; in total throughput it's ~280x the
+12-wide NEURON job. These NEURON figures were taken on a loaded machine; a quiet run would be
+faster.

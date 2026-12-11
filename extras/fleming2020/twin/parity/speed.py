@@ -52,7 +52,9 @@ def one(dtype, B, reps):
 
 
 def run_child(dtype, B, reps, cpu=False):
-    env = dict(os.environ, XLA_PYTHON_CLIENT_MEM_FRACTION="0.95")
+    # reserve the card up front: under WSL2, growing the pool on demand (scruff --gpu sets
+    # PREALLOCATE=false) makes steps 25-50x slower once the pool passes ~4 GB
+    env = dict(os.environ, XLA_PYTHON_CLIENT_MEM_FRACTION="0.95", XLA_PYTHON_CLIENT_PREALLOCATE="true")
     if cpu:
         env["JAX_PLATFORMS"] = "cpu"
     p = subprocess.run([sys.executable, __file__, "--child", dtype, str(B), str(reps)], capture_output=True, text=True,

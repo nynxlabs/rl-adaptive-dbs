@@ -54,10 +54,11 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   into several seeds) with new noise keys.
 - **Chunks:** a run advances in compiled 20 ms chunks; the noise is drawn by absolute time, so how a
   run is cut doesn't change it (`tests/test_twin.py`).
-- **Precision:** `float64` is the reference (the parity steps); `float32` is about 3-4x faster on our
-  RTX 3070, whose float64 rate is 1/64 of its float32 rate.
+- **Precision:** `float64` is the reference (the parity steps); `float32` is 4.5-8x faster on our
+  RTX 3070, whose float64 rate is 1/64 of its float32 rate. float32 keeps spike counts and the
+  seed statistics but not NEURON's exact trajectory (PARITY.md).
 - **Kernels:** on a GPU the cortical cable runs as one Pallas (Triton) kernel per step
-  (`kernels.py`); elsewhere as plain JAX (`cable.step`). They agree to 1e-12 mV in float64.
+  (`kernels.py`); elsewhere as plain JAX (`cable.step`). They agree to rounding in float64 (`tests/test_twin.py` checks 1e-9 mV).
 
 ## Environment
 
@@ -71,4 +72,6 @@ code; `parity/*.py` run in the twin's environment. Commands and results: [PARITY
 
 ## Speed
 
-See PARITY.md § Speed.
+See PARITY.md § Speed: on an RTX 3070, about 0.41 simulated s per second in float64 and
+1.8 in float32 (summed over 256+ copies). Run big batches with `XLA_PYTHON_CLIENT_PREALLOCATE=true`:
+under WSL2 a pool that grows on demand slows steps 25-50x past ~4 GB.
