@@ -115,7 +115,7 @@ that nothing is tuned on.
 - **The set.** Seeds 16-31 on NEURON, each a new steady state ss(s) made by the same runner with
   seed s, then OL and CL from it. The design is the same as the dec 11 amendment, with the same
   pinned patches as step (c) (0001-0002, sha256 b1b25983…).
-  - `neuron_c_queue.sh twin/runs/neuron-heldout 16 31` with `FLEMING_PATCHES_SHA` set; the job
+  - `neuron_c_queue.sh twin/runs/neuron-heldout 16 31 <step (c)'s sha256>`; the job
     refuses to run if the patches differ.
   - The twin side uses keys 1000 + s, as in step (c) (`stats.py twin --seed-start 16`).
 - **Tuning.** The mixed-precision twin is found and tuned only against the float64 twin and seeds
