@@ -389,7 +389,7 @@ entries:
       - "check: twin/runs/neuron/c/{ol,cl}-s{0,1,2} vs twin/runs/neuron/c-dup-dec11/{ol,cl}-s{5,6,7}: np.array_equal on lfp and every spike array"
       - "probe: extras/fleming2020/twin/parity/noise_probe.py"
       - "twin: extras/fleming2020/twin/fleming_twin/batch.py (make_chunk m_stop, Twin.noise_until_ms, copies)"
-    tested_on: {seeds: [], runs: [], tier: c, result: "pending: step (c) under the dec 11 amendment"}
+    tested_on: {seeds: [0-15], runs: [twin/runs/neuron/c, twin/runs/twin-c2], tier: c, result: "step (c) dec 12: float64 passes all 25 primary metrics, float32 fails CL A and CL P (twin/PARITY.md § Results (c))"}
     decided: 2026-12-11
 
   - id: dev.noise_rng_streams
@@ -505,7 +505,7 @@ entries:
       - "twin: extras/fleming2020/twin/fleming_twin/network.py:143-165 (state in dtype, times float64); extras/fleming2020/twin/parity/net.py:31"
       - "check: extras/fleming2020/twin/parity/cells.py (--dtype f32), extras/fleming2020/twin/parity/net.py (--f32)"
     tested_on: {seeds: [0], runs: ["twin/runs/cells_parity_f32.json", "twin/runs/neuron/b/twin_f32_vs_base.json"], tier: "a, b",
-                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) twin-only, float32 vs float64 by the pre-registered test: independent steady states pass all 25 primary metrics, shared ones pass 24 with CL P inconclusive (CI [-0.08, +0.38] vs delta 0.36); vs NEURON pending"}
+                result: "(a) all spike counts identical, spike times within one 0.01 ms step (7 of 25 cases shift a spike by one step), max |dv| 1.2e-4 to 17.6 mV (gpe_bias: its one spike shifted a step); (b) diverges at 60.83 ms (ctx_soma 9), max |dv| before that 1e-4 to 0.31 mV, LFP within 0.75 % relative, 1.5 s spike counts within 2.5 % per population; (c) twin-only, float32 vs float64 by the pre-registered test: independent steady states pass all 25 primary metrics, shared ones pass 24 with CL P inconclusive (CI [-0.08, +0.38] vs delta 0.36); vs NEURON (dec 12, 16 seeds): fails CL A (CI [+0.037, +0.215] vs 0.178) and CL P (CI [+0.085, +0.505] vs 0.376), OFF and OL pass. float32 is not used for closed-loop results"}
     decided: 2026-12-10
 
   - id: port.float32_safe_arithmetic
@@ -587,13 +587,13 @@ entries:
             neuron: "seed s continues from its saved steady state ss(s) (steady_state.bin, 6 s, runner.py steady-state --seed s)"}
     source: reference-code
     reason: "The twin can't load NEURON's SaveState files, and doesn't need to: step (c) compares statistics, not trajectories. So each simulator makes its own steady states, one per seed. Since neither applies noise after the steady state (port.no_membrane_noise_after_restore), the steady state is all that makes two seeds differ. The first design shared 5 steady states across 16 seeds; it was dropped on dec 11, when NEURON's seeds sharing a steady state turned out bit-identical."
-    status: testing
+    status: adopted
     evidence:
       - "replaces: extras/fleming2020/.upstream/run_CBG_Model_to_SS.py:369 (run_to_steady_state), extras/fleming2020/.upstream/run_CBG_Model_Amplitude_Modulation_Controller.py:469 (run_from_steady_state)"
       - "neuron: extras/fleming2020/twin/parity/neuron_c_queue.sh:24-46 (ss(s) per seed, new ones made first)"
       - "twin: extras/fleming2020/twin/parity/stats.py (run_twin: steady states for keys 1000 + s, then copies)"
       - "check: extras/fleming2020/twin/PARITY.md § Amendment (dec 11 2026)"
-    tested_on: {seeds: [], runs: [], tier: c, result: "pending under the amended design (the first design's shared-vs-independent twin-only check passed 25/25, now moot)"}
+    tested_on: {seeds: [0-15], runs: [twin/runs/neuron/c, twin/runs/twin-c2], tier: c, result: "step (c) dec 12: float64 passes all 25 primary metrics, float32 fails CL A and CL P (twin/PARITY.md § Results (c))"}
     decided: 2026-12-11
 
   # ------------------------------------------------------------------ dropped or simplified

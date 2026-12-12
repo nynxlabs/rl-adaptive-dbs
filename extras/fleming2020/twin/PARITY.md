@@ -179,7 +179,36 @@ before a spike arriving in the same step; NEURON orders them by their exact floa
 events at its accumulated t + 1e-10, plus the delay; a pulse ends at its last spike's time + Cdur).
 With those times (`synapse.deliver`) the twin no longer diverges at all.
 
-### (c) Statistics over seeds: twin-only checks (NEURON side pending)
+### (c) Statistics over seeds: float64 passes, float32 fails
+
+The amended design (dec 11): 16 seeds per side, each continuing from its own steady state. The
+NEURON side has the 10 kept runs (OL and CL, seeds 0-4) and 22 new ones from ss5..ss15. All 32
+finished on dec 12. The twin side is in `runs/twin-c2/{f64,f32}`. Command:
+`parity/stats.py compare --twin runs/twin-c2/<dtype> --neuron runs/neuron/c --json <out>`.
+
+| Twin | Verdict | Closest calls (90 % CI vs delta) |
+|---|---|---|
+| **float64** | **pass**, all 25 primary metrics | CL P: [-0.09, +0.35] vs 0.376 (diff +0.13, 9 %); CL A: [-0.036, +0.154] vs 0.178 |
+| **float32** | **fail**: CL A and CL P | CL A: [+0.037, +0.215] vs 0.178 (diff +0.126, 11 %); CL P: [+0.085, +0.505] vs 0.376 (diff +0.295, 20 %) |
+
+Two things are worth noting:
+- **float32's failures are in one direction.** Under the PI controller, the float32 twin drives
+  more stimulation than NEURON. The rates point the same way, though they stay inside their bounds:
+  cortical soma CI [-2.3, -0.34] spikes/s and GPe [+0.85, +5.65].
+- **float32's open-loop and DBS-off metrics all pass**, as in the twin-only check below.
+
+So the twin's closed-loop results are trusted in float64 only. The Table 2 rerun is in float64, as
+agreed beforehand (`studies/README.md` § Table 2 rerun plan): its float32 runs were set aside
+unscored.
+
+Secondary metrics (reported, never deciding the verdict) in float64:
+- CL MSE (% of off) 0.969 vs 0.992;
+- OL MSE 0.253 vs 0.231;
+- beta PSD within 3 % in every condition.
+
+The script's own beta ARV agrees with our emulation to 0.17 %.
+
+#### Twin-only checks (before the NEURON runs; dec 10 design)
 
 The NEURON (c) runs take ~2 h each here (0.45-0.5 simulated ms/s), longer than scruff's 60-min
 test-lane cap, so they wait on a plan for slicing them. Meanwhile, the same pre-registered test with
