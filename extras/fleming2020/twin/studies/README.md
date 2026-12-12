@@ -101,8 +101,10 @@ refuse a sealed folder unless `--unseal` is given a `stats.py compare --json` ve
 **Dec 12: float64.** Step (c) passed in float64 and failed in float32 (CL A and CL P;
 PARITY.md § Results). The float32 job had finished seeds 0-9 when it was stopped. Those runs were
 never scored and are set aside in `runs/table2-f32-discarded-dec12`. The same plan now runs in
-float64. A 2-seed chunk took ~78 min in float32, and float64 at this batch size should take
-roughly 6-7x as long (PARITY.md § Speed), so `table2_queue.sh` gives float64 chunks 16 h each.
+float64. A 2-seed chunk took ~78 min in float32 and ~8 h in float64 (measured: 10 simulated s per
+~2,140 s wall at 24 copies, 112 simulated ms/s). float64 gains throughput with batch size (PARITY.md
+§ Speed), so after the first 2-seed chunk it runs seeds 2-9 and 10-15 as 8-seed chunks, and the
+scenario 2 low-drive study as one 4-seed chunk (Devin's pick, dec 12).
 
 **Scoring after unsealing.** Table 2's own scoring:
 - every 20 ms step of 130 s;
