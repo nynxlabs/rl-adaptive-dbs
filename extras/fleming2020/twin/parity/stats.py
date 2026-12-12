@@ -215,7 +215,7 @@ def neuron_sets(neuron_dir, below=None):
     return out
 
 
-def judge(tw, ref, label, js=None):
+def judge(tw, ref, label, js=None, extra=None):
     """The pre-registered test of ``tw`` against the reference ``ref`` (NEURON, or another twin set)."""
     off_b = np.mean([m["B"] for m in ref["OFF"]]) if ref["OFF"] else np.nan
     rows = []
@@ -240,7 +240,7 @@ def judge(tw, ref, label, js=None):
     print("step (c) %s: %s" % (label, overall))
     if js:
         with open(js, "w") as fh:
-            json.dump(dict(label=label, overall=overall, rows=rows), fh, indent=1)
+            json.dump(dict(label=label, overall=overall, rows=rows, **(extra or {})), fh, indent=1)
     return overall, rows
 
 
@@ -248,7 +248,9 @@ def compare(twin_dir, neuron_dir, group="c", js=None):
     tw, ref = twin_sets(twin_dir, group), neuron_sets(neuron_dir)
     n = min(len(tw["CL"]), len(ref["CL"]), len(tw["OL"]), len(ref["OL"]))
     label = "%s (%s) vs NEURON, %d seeds" % (group, os.path.basename(twin_dir.rstrip("/")), n)
-    return judge(tw, ref, label, js)
+    twin_meta = json.loads(str(np.load(os.path.join(twin_dir, "twin.npz"))["meta"]))
+    return judge(tw, ref, label, js, extra=dict(kind="twin_vs_neuron", twin_dtype=twin_meta["dtype"],
+                                                 nseeds=n, twin_design=twin_meta.get("design")))
 
 
 def main():

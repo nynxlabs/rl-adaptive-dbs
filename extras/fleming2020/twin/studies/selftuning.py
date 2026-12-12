@@ -40,6 +40,39 @@ FREQ_HZ, PW_MS = 130.0, 0.06
 OFF_FROM = {"s3": "s1"}
 
 
+SEAL = "SEALED"
+
+
+def seal(out):
+    """Mark a study sealed: its runs may be stored but not scored until step (c) has passed
+    (Devin's rule for the Table 2 rerun, dec 11; twin/studies/README.md)."""
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, SEAL)
+    if not os.path.exists(path):
+        with open(path, "w") as fh:
+            fh.write("Sealed: no scores, tables or comparisons until step (c) has a verdict. Unseal with\n"
+                     "--unseal <stats.py compare --json output> showing a pass for this run's precision.\n")
+
+
+def check_unsealed(out, verdict_path):
+    """Refuse to score a sealed study unless ``verdict_path`` is a step (c) twin-vs-NEURON pass at the
+    precision every chunk ran in."""
+    if not os.path.exists(os.path.join(out, SEAL)):
+        return
+    if not verdict_path:
+        raise SystemExit("%s is sealed until step (c) passes: pass --unseal <verdict.json>" % out)
+    with open(verdict_path) as fh:
+        v = json.load(fh)
+    dtypes = set()
+    for path in glob.glob(os.path.join(out, "seeds*", "table.json")):
+        with open(path) as fh:
+            dtypes.add(json.load(fh)["dtype"])
+    if v.get("kind") != "twin_vs_neuron" or v.get("overall") != "pass" or v.get("nseeds", 0) < 16:
+        raise SystemExit("not unsealing %s: %s is not a 16-seed step (c) pass (overall %s)" % (out, verdict_path, v.get("overall")))
+    if dtypes != {v.get("twin_dtype")}:
+        raise SystemExit("not unsealing %s: it ran in %s, the verdict is for %s" % (out, sorted(dtypes), v.get("twin_dtype")))
+
+
 def paper_only_root(root, allow_code=False):
     """The controllers' checkout, refused when it is a code-stage branch or worktree: these runs are
     the paper-only score for the self-tuning paper, so they must not use code-stage work."""
@@ -86,6 +119,8 @@ def run(a):
     jax.config.update("jax_enable_x64", True)
     from fleming_twin import batch, network
     seeds = list(range(a.seed_start, a.seed_start + a.seeds))
+    if a.sealed:
+        seal(a.out)
     out = os.path.join(a.out, "seeds%d-%d" % (seeds[0], seeds[-1]))
     if os.path.exists(os.path.join(out, "table.json")):
         print("done already: %s" % out)
@@ -135,7 +170,10 @@ def run(a):
     os.makedirs(out, exist_ok=True)
     np.savez_compressed(os.path.join(out, "table.tmp.npz"), labels=np.array([label_str(l) for l in labels]), **rec)
     os.replace(os.path.join(out, "table.tmp.npz"), os.path.join(out, "table.npz"))
-    meta = dict(dtype=a.dtype, seeds=seeds, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root))
+    import subprocess
+    head = subprocess.run(["git", "-C", a.root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    meta = dict(dtype=a.dtype, seeds=seeds, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root),
+                root_commit=head, labels=len(labels))
     with open(os.path.join(out, "table.tmp.json"), "w") as fh:  # last: table.json marks the chunk done
         json.dump(meta, fh, indent=1)
     os.replace(os.path.join(out, "table.tmp.json"), os.path.join(out, "table.json"))
@@ -181,6 +219,7 @@ def score(root, out, window_s=None, allow_code=False):
 
 
 def summary(a):
+    check_unsealed(a.out, a.unseal)
     rows = score(a.root, a.out, a.window_s, a.allow_code_root)
     groups = sorted({(r["scenario"], -1.0 if r["low_nA"] is None else r["low_nA"], r["controller"]) for r in rows})
     print("scen  low nA   controller    seeds  MSE %% of off: mean  sd  [min, max]      power uW: mean  [min, max]")
@@ -209,11 +248,13 @@ def main():
     r.add_argument("--seeds", type=int, default=4)
     r.add_argument("--dtype", default="f32", choices=["f32", "f64"])
     r.add_argument("--duration-s", type=float, default=130.0)
+    r.add_argument("--sealed", action="store_true", help="mark DIR sealed: no scoring until step (c) passes")
     s = sub.add_parser("summary")
     s.add_argument("--root", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--window-s", type=float, help="score [0, window) only (default: every step)")
     s.add_argument("--json")
+    s.add_argument("--unseal", help="a step (c) verdict json (stats.py compare --json) that unseals a sealed DIR")
     for p in (r, s):
         p.add_argument("--allow-code-root", action="store_true", help="accept a code-stage --root (after the paper-only freeze)")
     a = ap.parse_args()

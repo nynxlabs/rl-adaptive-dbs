@@ -109,7 +109,8 @@ tiers:
   - id: table2_twin
     name: "Table 2 of the self-tuning paper on the twin (planned, after (c) passes)"
     what: "scenarios 1-3, Table 2's controllers, seeds 0-15, 130 s, float32 if float32 passes (c) (float64 otherwise); scenario 2 low drive 0.218 nA (the ledger default); plus scenario 2 at 0.212 and 0.2195 nA, seeds 0-3. Plan agreed with Devin dec 11 2026"
-    command: "twin/.venv/bin/python twin/studies/selftuning.py run --seed-start <2k> --seeds 2 (one chunk per GPU job until the pawtrace checkpoint interface lands); selftuning.py summary; compare_table2.py"
+    command: "scruff --bg --gpu --priority low bash twin/studies/table2_queue.sh <paper-only selftuning checkout> f32 (2-seed chunks, sealed); after (c): selftuning.py summary --unseal <verdict.json>; compare_table2.py --unseal <verdict.json>"
+    sealed: "runs stored but not scored until step (c) has a verdict (Devin's rule, dec 11): f32 pass -> unseal and score; f32 fail and f64 pass -> discard, rerun in f64; (c) fail -> discard, fix, rerun. Enforced: SEALED file + --unseal check"
     scoring: "Table 2's: every 20 ms step of 130 s, relative signed MSE as % of the same seed's DBS-off run (scenario 3 against scenario 1's), pulse power at Z(t); mean, sd and range over seeds next to the paper's printed Table 2. NEURON's partial Table 2 logs (seed 0) over 0-52.6 s (s1, s3) and 0-70.4 s (s2)"
     status: planned
 

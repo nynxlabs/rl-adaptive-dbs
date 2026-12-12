@@ -75,3 +75,34 @@ Full per-segment rows: `compare_table2.py` output (`runs/s2-vs-table2/compare.js
   twin's (a smaller off error makes the same controlled error a bigger percentage). One NEURON
   seed can't say whether that's chance or systematic; step (c) will.
 - Not a pre-registered test, and float32; the window is half of Table 2's 130 s.
+
+## Table 2 rerun plan (agreed dec 11 2026; sealed until step (c) has a verdict)
+
+The paper-only score of the self-tuning paper's Table 2, frozen first pass
+(`pawtrace/fleming2020selftuning/paper-only/first-pass`). The controllers and scenarios come from
+the paper-only `feature/fleming2020-selftuning` checkout, and its commit is recorded in every
+chunk's `table.json`. `selftuning.py` refuses a code-stage checkout.
+
+**Runs.** `table2_queue.sh` runs float32 in one GPU job, in 2-seed chunks.
+- Seeds 0-15. Each seed has its own steady state (key 1000 + s) and no membrane noise after it.
+- Scenarios 1-3 with Table 2's controllers, 130 s, scenario 2's low drive 0.218 nA (the ledger
+  default).
+- The scenario 2 low-drive study: 0.212 and 0.2195 nA on seeds 0-3, all four controllers.
+
+**Sealed** (Devin's rule, dec 11). The runs are stored, but nothing is scored until step (c)
+(PARITY.md) has its verdict: no MSE or power tables, and no comparison with the paper or the NEURON
+logs. The output folders carry a `SEALED` file. `selftuning.py summary` and `compare_table2.py`
+refuse a sealed folder unless `--unseal` is given a `stats.py compare --json` verdict that is a
+16-seed pass at the precision the chunks ran in.
+- **(c) passes in float32:** unseal and score.
+- **float32 fails but float64 passes:** discard these runs and rerun in float64.
+- **(c) fails outright:** discard, fix the twin, rerun.
+
+**Scoring after unsealing.** Table 2's own scoring:
+- every 20 ms step of 130 s;
+- relative signed MSE as % of the same seed's DBS-off run (scenario 3 against scenario 1's);
+- pulse power Z(t) I^2 f PW.
+
+We report the mean, sd and range over the 16 seeds next to the paper's printed Table 2. Against
+NEURON's partial Table 2 logs (seed 0) the windows are 0-52.6 s (scenarios 1 and 3) and 0-70.4 s
+(scenario 2).
