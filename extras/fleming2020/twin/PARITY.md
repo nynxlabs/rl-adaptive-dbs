@@ -106,6 +106,31 @@ made it a different model from the code as run.
 - **No interim look.** The dec 11 interim look is superseded: it was taken on duplicates. The
   verdict is computed once, on all 16 seeds.
 
+### Held-out set (dec 12 2026, Devin's choice; written before any of its runs started)
+
+float32 failed step (c) on closed-loop A and P. We test a mixed-precision twin (float32 with some
+pieces in float64) for big sweeps instead. To judge it honestly, we keep a fresh NEURON test set
+that nothing is tuned on.
+
+- **The set.** Seeds 16-31 on NEURON, each a new steady state ss(s) made by the same runner with
+  seed s, then OL and CL from it. The design is the same as the dec 11 amendment, with the same
+  pinned patches as step (c) (0001-0002, sha256 b1b25983…).
+  - `neuron_c_queue.sh twin/runs/neuron-heldout 16 31` with `FLEMING_PATCHES_SHA` set; the job
+    refuses to run if the patches differ.
+  - The twin side uses keys 1000 + s, as in step (c) (`stats.py twin --seed-start 16`).
+- **Tuning.** The mixed-precision twin is found and tuned only against the float64 twin and seeds
+  0-15 (twin-only bisection, one piece at a time). Neither the NEURON runs on seeds 16-31 nor the
+  twin's own runs on them are used for any choice.
+- **Judgment.** The frozen mixed-precision twin (its commit recorded) is judged once, on seeds 16-31
+  against this set, with step (c)'s test, deltas and verdict rules, n = 16 per side and no interim
+  look.
+  - A pass makes it the fast mode for big sweeps. A fail or inconclusive keeps float64.
+  - `stats.py compare` refuses a NEURON folder holding a `HELD-OUT` file unless it is given
+    `--held-out-final <commit>`.
+- **Secondary, decides nothing.** The float64 twin may also be judged on seeds 16-31, but only
+  after the mixed-precision verdict. It is a second look at float64's closed-loop lean (§ Results
+  (c)).
+
 ## Results
 
 ### (a) Each cell alone: pass
@@ -196,6 +221,16 @@ Two things are worth noting:
   more stimulation than NEURON. The rates point the same way, though they stay inside their bounds:
   cortical soma CI [-2.3, -0.34] spikes/s and GPe [+0.85, +5.65].
 - **float32's open-loop and DBS-off metrics all pass**, as in the twin-only check below.
+- **float32's controller sees more beta.** Its closed-loop B_ctrl is +4.3 % (t about 1.3), so
+  the PI integrates up to more stimulation. The overshoot may start in the network's beta or in the
+  readout (LFP sum, filter); the mixed-precision bisection below tests each piece.
+- **float64 also leans high on closed-loop P** (+8.6 %), in the same direction as float32.
+  - It's about one standard error (t about 1.0, two-sided p about 0.3), and A leans +5 % at the
+    same t, so chance explains it.
+  - Unlike float32, float64's controller readout is slightly *lower* than NEURON's (B_ctrl
+    -2.5 %, t about -0.8), so float32's readout overshoot doesn't explain it.
+  - A small shared bias can't be ruled out at n = 16. The held-out set (§ Held-out set) gives an
+    independent second look, which decides nothing.
 
 So the twin's closed-loop results are trusted in float64 only. The Table 2 rerun is in float64, as
 agreed beforehand (`studies/README.md` § Table 2 rerun plan): its float32 runs were set aside

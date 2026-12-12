@@ -13,6 +13,8 @@
 # Stops: steady_state.json (the runner's stamp) and dbs.npz are written last, so they exist only for
 # finished work. A rerun skips that and redoes the rest.
 # FLEMING_C_DRY=1 prints what would run instead of running it.
+# The held-out set (PARITY.md § Held-out set): <out-root> twin/runs/neuron-heldout, seeds 16..31,
+#   FLEMING_PATCHES_SHA=b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910 (step (c)'s).
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
@@ -52,6 +54,11 @@ one() {  # seed, kind, controller
 # DBS runs use .upstream's DBS script as applied (the runs kept from the first design used patches
 # 0001-0002): every run of this job must see the same, so the job pins what it found at start.
 APPLIED0=$(cat .upstream/.applied-patches.json)
+# FLEMING_PATCHES_SHA pins the patch set to an earlier one (the held-out set uses step (c)'s):
+# the job refuses to start if .upstream differs.
+if [[ -n ${FLEMING_PATCHES_SHA:-} && $APPLIED0 != *"\"$FLEMING_PATCHES_SHA\""* ]]; then
+  echo "refusing: .upstream's patches are $APPLIED0, not sha256 $FLEMING_PATCHES_SHA"; exit 1
+fi
 export -f ss_dir make_ss one; export OUT OLD_SS DRY APPLIED0
 echo "$(date -Is) seeds $FIRST..$LAST, $WIDTH at a time; .upstream patches: $APPLIED0"
 seq "$FIRST" "$LAST" | xargs -P "$WIDTH" -I{} bash -c 'make_ss {}'

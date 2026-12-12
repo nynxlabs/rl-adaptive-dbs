@@ -42,7 +42,7 @@ def controllers(kind, n):
 
 
 # -- the twin's runs -------------------------------------------------------------------------------
-def run_twin(out, dtype_name, nseeds):
+def run_twin(out, dtype_name, nseeds, seed_start=0):
     import jax
     import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
@@ -50,14 +50,15 @@ def run_twin(out, dtype_name, nseeds):
     dtype = jnp.float64 if dtype_name == "f64" else jnp.float32
     topo = network.load()
     t0 = time.time()
-    ss = batch.Twin(batch.seed_keys([1000 + s for s in range(nseeds)]), dtype, topo=topo)  # ss(s), one per seed
+    seeds = list(range(seed_start, seed_start + nseeds))
+    ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), dtype, topo=topo)  # ss(s), one per seed
     ss.advance_to(int(round(SS_MS / network.DT)))
     print("steady states: %d copies, %.0f s wall" % (ss.B, time.time() - t0), flush=True)
     # copies: OL then CL per seed from its own steady state (the keys only matter before the steady state)
     idx, keys, labels = [], [], []
-    for s in range(nseeds):
+    for i, s in enumerate(seeds):
         for kind in ("ol", "cl"):
-            idx.append(s)
+            idx.append(i)
             keys.append(jax.random.fold_in(jax.random.PRNGKey(s), 7))
             labels.append(("c", s, kind))
     tw = batch.copies(ss, idx, jnp.stack(keys))
@@ -84,7 +85,7 @@ def run_twin(out, dtype_name, nseeds):
     os.makedirs(out, exist_ok=True)
     np.savez_compressed(os.path.join(out, "twin.npz"), lfp=lfp, spk=spk.astype(np.int16), beta=np.array(betas).T,
                         amp=np.array(amps).T, labels=np.array(["%s/%d/%s" % l for l in labels]),
-                        meta=json.dumps({"dtype": dtype_name, "nseeds": nseeds, "design": "dec11-own-steady-states", "wall_s": wall,
+                        meta=json.dumps({"dtype": dtype_name, "nseeds": nseeds, "seed_start": seed_start, "design": "dec11-own-steady-states", "wall_s": wall,
                                          "kernel": tw.kernel}))
     print("done: %d copies, %.0f s wall" % (tw.B, wall), flush=True)
 
@@ -244,13 +245,21 @@ def judge(tw, ref, label, js=None, extra=None):
     return overall, rows
 
 
-def compare(twin_dir, neuron_dir, group="c", js=None):
+HELD_OUT = "HELD-OUT"  # marks a NEURON set kept for one final judgment (PARITY.md § Held-out set)
+
+
+def compare(twin_dir, neuron_dir, group="c", js=None, held_out_final=None):
+    marker = os.path.join(neuron_dir, HELD_OUT)
+    if os.path.exists(marker) and not held_out_final:
+        raise SystemExit("refusing: %s is a held-out set (%s). It is judged once, on a frozen twin: pass "
+                         "--held-out-final <commit of the frozen twin> (PARITY.md § Held-out set)" % (neuron_dir, marker))
     tw, ref = twin_sets(twin_dir, group), neuron_sets(neuron_dir)
     n = min(len(tw["CL"]), len(ref["CL"]), len(tw["OL"]), len(ref["OL"]))
     label = "%s (%s) vs NEURON, %d seeds" % (group, os.path.basename(twin_dir.rstrip("/")), n)
     twin_meta = json.loads(str(np.load(os.path.join(twin_dir, "twin.npz"))["meta"]))
     return judge(tw, ref, label, js, extra=dict(kind="twin_vs_neuron", twin_dtype=twin_meta["dtype"],
-                                                 nseeds=n, twin_design=twin_meta.get("design")))
+                                                 nseeds=n, twin_design=twin_meta.get("design"),
+                                                 held_out_final=held_out_final))
 
 
 def main():
@@ -260,11 +269,13 @@ def main():
     t.add_argument("--out", required=True)
     t.add_argument("--dtype", default="f64")
     t.add_argument("--seeds", type=int, default=16)
+    t.add_argument("--seed-start", type=int, default=0)
     c = sub.add_parser("compare")
     c.add_argument("--twin", required=True)
     c.add_argument("--neuron", required=True)
     c.add_argument("--group", default="c")
     c.add_argument("--json")
+    c.add_argument("--held-out-final", metavar="COMMIT", help="the one judgment on a held-out NEURON set")
     r = sub.add_parser("compare-twin", help="one twin set against another (float32 vs float64)")
     r.add_argument("--twin", required=True)
     r.add_argument("--group", default="c")
@@ -273,9 +284,9 @@ def main():
     r.add_argument("--json")
     a = ap.parse_args()
     if a.cmd == "twin":
-        run_twin(a.out, a.dtype, a.seeds)
+        run_twin(a.out, a.dtype, a.seeds, a.seed_start)
     elif a.cmd == "compare":
-        compare(a.twin, a.neuron, a.group, a.json)
+        compare(a.twin, a.neuron, a.group, a.json, a.held_out_final)
     else:
         judge(twin_sets(a.twin, a.group), twin_sets(a.ref, a.ref_group), "%s %s vs %s %s" % (
             os.path.basename(a.twin.rstrip("/")), a.group, os.path.basename(a.ref.rstrip("/")), a.ref_group), a.json)
