@@ -385,3 +385,44 @@ shape (32/1 32/2 64/1 64/2 64/4 128/2 128/4 lanes/warps; round 1 measured 605 si
 its sweep in a later commit. From `extras/fleming2020`:
 
     scruff --gpu -n fleming-speed-gate-2 -- bash twin/parity/speed_gate.sh twin/runs/speed-push/gate-2
+
+## Mixed precision (dec 14 2026; its GPU job not yet run)
+
+float32 with chosen pieces in float64, as the fast mode for big sweeps (§ Held-out set). A spec names a
+base and the pieces that differ from it, e.g. `f32+cells64+lfp64` (`fleming_twin/precision.py`;
+`stats.py twin --dtype mixed:<spec>`, `speed.py --dtypes <spec>`). The pieces:
+
+- `cable`: the cortical cells, the 137-node cable with its soma (the GPU kernel runs in either precision);
+- `int`, `stn`, `gpe`, `gpi`, `thal`: the point cells, one population each (`cells` names all five, `gp`
+  the two pallidal ones);
+- `syn`: the synapses' state machine and release;
+- `lfp`: the STN synaptic currents, their electrode weights and the fixed-order sum, so also the samples
+  the controller reads;
+- `input`: the membrane and SynNoise draws, the cortical bias and the DBS waveform.
+
+Each piece keeps its state and does its arithmetic in its own precision; a value that crosses pieces is
+cast once, where it's read. Event times stay float64 in every spec. `f64` and `f32` build the same step as
+before: bit-identical to 1f08573 on the CPU (`parity/build_ab.py`, XLA 3 copies x 1000 steps and the Pallas
+kernel in interpret mode 2 x 300, DBS on, both precisions).
+
+Two of the suspects have no knob, because they are float64 in every spec already: the beta readout's
+filter (SciPy's `filtfilt` with float64 coefficients computes in float64 whatever the samples' type) and
+the PI integral (the authors' `Controllers.py`, Python floats). What float32 changes in the readout is
+its input, the LFP samples: the `lfp` piece.
+
+**Tuning uses seeds 0-15 and the float64 twin only** (§ Held-out set). `parity/mixed_bisect.sh`, one GPU
+job, runs step (c)'s twin design per spec into `runs/mixed/<spec>/`, compares each run against the
+float64 twin (`compare-twin` against `runs/twin-c2/f64`: the tuning criterion), compares it against
+NEURON on seeds 0-15 (reported only), and times one 20 ms chunk at 256 copies. The specs, in order:
+`f32`; `lfp`, `syn`, `cells` and `cable` each alone in float64; everything but the cable in float64
+(the cable is 71 % of a float64 step, so a fast spec keeps it in float32); `cells` and `lfp`; and `f64`
+under this code, whose distance from `twin-c2/f64` is the spread between two float64 samples. From
+`extras/fleming2020`:
+
+    scruff --gpu -n fleming-mixed-bisect -- bash twin/parity/mixed_bisect.sh
+
+**A caution for reading it.** Pure float32 already passes the pre-registered test against the float64
+twin on seeds 0-15 (CL A +0.067 [-0.007, +0.140] vs delta 0.187, CL P +0.165 [-0.014, +0.345] vs 0.408;
+only CL B_ctrl leans, +7.0 % [+1.1, +12.8]). So that verdict can't separate specs: the job reports each
+diff with its CI, and the `f64` row shows how far apart two float64 samples land. Which spec is frozen,
+and by what rule, is the maintainers' call, to be written here before the job's results are read.
