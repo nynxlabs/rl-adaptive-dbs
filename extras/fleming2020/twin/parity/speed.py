@@ -27,8 +27,8 @@ def one(dtype, B, reps):
     import jax.numpy as jnp
     import numpy as np
     jax.config.update("jax_enable_x64", True)
-    from fleming_twin import batch
-    dt = jnp.float64 if dtype == "f64" else jnp.float32
+    from fleming_twin import batch, precision
+    dt = precision.parse(dtype)  # f64, f32 or a per-piece spec (f32+lfp64)
     t = batch.Twin(batch.seed_keys(range(B)), dt)
     t.state["n"] = jnp.asarray(30000, jnp.int32)  # past SynNoise: the steady-state chunk variant
     t.n = 30000
@@ -72,7 +72,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--copies", type=int, nargs="*", default=[1, 12, 64, 256])
-    ap.add_argument("--dtypes", nargs="*", default=["f64", "f32"])
+    ap.add_argument("--dtypes", nargs="*", default=["f64", "f32"], help="f64, f32 or per-piece specs (f32+lfp64)")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--max", action="store_true")
     ap.add_argument("--cpu", action="store_true")

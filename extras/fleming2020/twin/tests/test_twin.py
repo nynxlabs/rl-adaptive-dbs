@@ -65,6 +65,84 @@ def test_float32_step_keeps_float32():
     assert y["lfp"].dtype == dt
 
 
+MIXED_SPECS = ("f32+lfp64", "f32+syn64", "f32+cells64", "f32+cable64", "f32+input64", "f32+thal64+stn64",
+               "f32+cells64+syn64+lfp64+input64", "f64+cable32")
+
+
+def _piece_dtypes(st, prec):
+    """Leaf path -> (dtype it has, dtype its piece should have) for every float state leaf."""
+    want = {}
+    for path, a in jax.tree_util.tree_leaves_with_path(st):
+        if not jnp.issubdtype(a.dtype, jnp.floating):
+            continue
+        top = path[0].key
+        if top in ("hist_t", "t") or (top == "syn" and path[2].key in ("tlast", "toff")):
+            d = jnp.float64  # event times: float64 in every spec
+        elif top == "ctx":
+            d = prec["cable"]
+        elif top == "syn":
+            d = prec["syn"]
+        else:
+            d = prec[top]
+        want[jax.tree_util.keystr(path)] = (a.dtype, jnp.dtype(d))
+    return want
+
+
+@needs_upstream
+@pytest.mark.parametrize("spec", MIXED_SPECS)
+def test_mixed_precision_step_keeps_each_piece_in_its_dtype(spec):
+    """A per-piece spec: every state leaf stays in its piece's dtype through a step (a value crossing
+    pieces is cast where it's read; an uncast float64 read would promote a float32 piece)."""
+    from fleming_twin import precision
+    B, prec = 2, precision.parse(spec)
+    assert prec.uniform is None
+    st = network.init_state(B, prec)
+    di = prec["input"]
+    x = dict(ctx_noise=jnp.zeros((B, 100), di), int_noise=jnp.zeros((B, 100), di), syn_noise=jnp.zeros((3, B, 100), di),
+             is_mid=jnp.zeros((B,), di), gpe_dbs=jnp.zeros((B, 100), di), ctx_bias=jnp.zeros((B,), di))
+    out, y = jax.eval_shape(network.make_step(network.load(), B, prec), st, x)
+    for name, (got, want) in _piece_dtypes(st, prec).items():
+        assert got == want, (spec, name, got, want)
+    for (path, a), b in zip(jax.tree_util.tree_leaves_with_path(st), jax.tree.leaves(out)):
+        assert a.dtype == b.dtype, (spec, jax.tree_util.keystr(path))
+    assert y["lfp"].dtype == prec["lfp"]
+
+
+@needs_upstream
+@pytest.mark.parametrize("spec,kernel", [("f32+cells64+syn64+lfp64", "xla"), ("f32+cable64+lfp64", "xla"),
+                                         ("f32+cable64", "pallas"), ("f64+cable32", "pallas")])
+def test_mixed_precision_twin_runs(spec, kernel):
+    """A short batched run with DBS on: the promoted pieces come out float64, the rest float32, and the
+    run is sane (finite, some spikes). ``pallas`` off a GPU is the kernel in interpret mode."""
+    from fleming_twin import precision
+    prec = precision.parse(spec)
+    B, L = 2, 300
+    tw = batch.Twin(batch.seed_keys([0, 1]), spec, kernel=kernel)
+    assert tw.prec == prec and tw.dtype == prec["input"] and tw.bias.dtype == prec["input"]
+    unit, _, _ = dbs.generate_dbs_signal(0.0, (L + 2) * batch.DT, batch.DT, 1.0, dbs.FREQ_HZ, dbs.PULSE_MS, 0)
+    A = np.array([[1.5, 0.0], [2.5, 0.0]])
+    tw.run(L, unit[:L + 1], np.zeros(L + 1, np.int32), A, np.stack([dbs.n_entrained(A[:, 0]), [0, 0]], axis=1))
+    st = jax.device_get(tw.state)
+    for name, (got, want) in _piece_dtypes(st, prec).items():
+        assert got == want, (spec, name, got, want)
+    assert all(np.all(np.isfinite(np.asarray(a, float))) for a in jax.tree.leaves(st))
+    lfp = tw.lfp_series(1, L // batch.LFP_EVERY + 1)
+    assert lfp.dtype == prec["lfp"] and np.abs(lfp).max() > 0
+    c = batch.copies(tw, [1, 0], batch.seed_keys([5, 6]))  # a steady state's copies keep the spec
+    assert c.prec == prec and c.dtype == prec["input"] and c.state["ctx"]["v"].dtype == prec["cable"]
+
+
+def test_precision_specs():
+    from fleming_twin import precision
+    assert precision.parse("f64") == precision.uniform(jnp.float64) == precision.as_precision(jnp.float64)
+    assert precision.parse("mixed:f32+cells64+lfp64").name == "f32+cells64+lfp64"
+    assert precision.parse("f32+lfp64+cells64").name == "f32+cells64+lfp64"  # canonical order
+    assert precision.parse("f32+gp64")["gpe"] == jnp.float64 and precision.parse("f32+gp64")["stn"] == jnp.float32
+    for bad in ("f32+pi64", "f32+beta64", "f32+lfp", "f16", "f32+stn64+cells32"):
+        with pytest.raises(ValueError):
+            precision.parse(bad)
+
+
 def _script_stream(plain, ncalls):
     """The script's STN_LFP as it builds it: a 0.0 placeholder, then per call the samples recorded since
     the previous one and a copy of the last (PyNN's padding)."""

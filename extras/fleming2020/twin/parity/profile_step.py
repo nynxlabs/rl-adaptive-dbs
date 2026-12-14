@@ -52,10 +52,10 @@ def main():
     import jax
     import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
-    from fleming_twin import batch
+    from fleming_twin import batch, precision
     os.makedirs(a.out, exist_ok=True)
-    dt = jnp.float64 if a.dtype == "f64" else jnp.float32
-    t = batch.Twin(batch.seed_keys(range(a.copies)), dt)
+    t = batch.Twin(batch.seed_keys(range(a.copies)), precision.parse(a.dtype))  # f64, f32 or a spec (f32+lfp64)
+    dt = t.dtype  # the inputs' dtype
     t.state["n"] = jnp.asarray(30000, jnp.int32)  # past SynNoise, as speed.py
     t.n = 30000
     t0 = time.time()
