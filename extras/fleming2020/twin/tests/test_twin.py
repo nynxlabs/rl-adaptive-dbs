@@ -119,9 +119,9 @@ def test_pulse_train_segments_follow_the_script():
     assert np.all(np.abs(gaps[~full] - 1000 / 130) < 0.1)
 
 
-@pytest.mark.skipif(not GPU, reason="the Pallas kernel needs a GPU")
 @pytest.mark.parametrize("lanes", [100, 300])
 def test_pallas_cable_step_matches_xla(lanes):
+    """On a GPU the Triton kernel; elsewhere the same kernel in Pallas' interpret mode."""
     from fleming_twin import kernels
     rng = np.random.default_rng(1)
     s = cable.init(-65.0, -68.0, lanes, jnp.float64)

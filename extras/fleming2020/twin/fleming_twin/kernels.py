@@ -120,7 +120,7 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
 
 
 @functools.lru_cache(maxsize=None)
-def _call(lanes, dtype, dt):
+def _call(lanes, dtype, dt, interpret=False):
     row = pl.BlockSpec((NN, BLK), lambda j: (0, j))
     vec = pl.BlockSpec((BLK,), lambda j: (j,))
     col = pl.BlockSpec((NCOL, BLK), lambda j: (0, j))
@@ -130,7 +130,12 @@ def _call(lanes, dtype, dt):
     fac = [float(-np.expm1(-dt / tau)) for tau in (mech.KD_TAU_M, mech.KD_TAU_H)]
     return pl.pallas_call(functools.partial(_kernel, dt, *fac), grid=(pl.cdiv(lanes, BLK),),
                           in_specs=[row] * 6 + [col, vec, vec, full_c, full_t],
-                          out_specs=[row] * 8, out_shape=[sds] * 8)
+                          out_specs=[row] * 8, out_shape=[sds] * 8, interpret=interpret)
+
+
+def _interpret():
+    """Off a GPU the kernel runs in Pallas' interpret mode (slow; for checks on the CPU)."""
+    return jax.default_backend() != "gpu"
 
 
 def cable_step(s, i_soma_nA, gA, gG, ve_coll, dt):
@@ -143,7 +148,7 @@ def cable_step(s, i_soma_nA, gA, gG, ve_coll, dt):
     i0 = si + ks * (gA * (v0 - 0.0) + gG * (v0 + 80.0) - i_soma_nA)
     g0 = sg + ks * (gA + gG)
     ve = jnp.zeros((NCOL, lanes), dtype) if ve_coll is None else ve_coll
-    outs = _call(lanes, jnp.dtype(dtype), float(dt))(v, s["m"], s["h"], s["n"], s["mk"], s["hk"], ve, i0, g0,
+    outs = _call(lanes, jnp.dtype(dtype), float(dt), _interpret())(v, s["m"], s["h"], s["n"], s["mk"], s["hk"], ve, i0, g0,
                                                       _consts(dtype, dt), jnp.asarray(TAB.reshape(-1), dtype))
     vn, m, h, n, mk, hk = outs[:6]
     out = dict(v=vn, m=m, h=h, n=n, mk=mk, hk=hk)
