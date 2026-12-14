@@ -71,3 +71,22 @@ test, or a run, and then moved to the paper's ledger.
 - **Join 2026 striatal sign.** Eq. 8b prints `+ b2 u2`; with it the Holgado model has no beta at the
   cortical input the paper says oscillates. Fleming et al. 2020 print the same model with `- b2 u2`, which
   reproduces the paper's regimes. Hypothesis to check with the authors: the plus sign is a slip.
+
+## Exploratory seed sweeps
+
+Pass rates across seeds, run to see how much a single-seed verdict says. These seeds are burned:
+**never reserve them for a preregistration or use them to judge an adoption.** Each sweep reran
+the frozen code (which reproduces the frozen records exactly), so it adds run records, not a new
+snapshot. Wilson 95% intervals.
+
+| Paper, panels | Seeds | Config | Result |
+| --- | --- | --- | --- |
+| Join 2026, `join-s3` | 1000-1199 | `adopted` (= `paper_only`) | all 10 gates on 1/200 seeds. `suppressed` 11/200 (6%, [3%, 10%]; beta ratio median 0.33, 5-95% 0.24-0.42, gate ≤ 0.25), `tracks_setpoint` 1/200 (median 0.21, gate ≤ 0.1), `u_not_growing` 197/200, the other 7 gates 200/200 |
+| Join 2026, `join-s3` | 1000-1199 | `alt_estimator_algebraic` (Eq. 2 as an 800 ms window; a labelled sensitivity, not adopted) | all 10 gates on 89/200 (45%, [38%, 51%]). `suppressed` 159/200 (80%), `tracks_setpoint` 89/200 (45%; median 0.105, right at the 0.1 gate), the other 8 gates 200/200 |
+| Detorakis 2015 paper-only best effort, `nominal`, `protB`-`protE` | 1000-1199 | `adopted` (= `paper_only`) | every gate gives the same verdict on all 200 seeds as on seeds 0 and 1 (24 of the 28 gates in these panels on every seed). Its 10 noise realizations per condition leave nothing seed-dependent at these tolerances. `detorakis-sweep` not rerun |
+
+What it changes: Scenario 3's two misses on seed 0 are the typical outcome, not bad luck. Under the
+adopted reading, Scenario 3 essentially never tracks the setpoint within 5 s. The 800 ms reading's
+28/29 on seed 0 was a lucky draw for Scenario 3: across seeds it passes every gate on about half of
+them, and `tracks_setpoint` sits on its threshold. Report both readings as pass rates, not as one
+seed's count.
