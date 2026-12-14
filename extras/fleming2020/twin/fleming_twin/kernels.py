@@ -183,8 +183,11 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
         rhs = -iion + cu * (vi_nx - vi) + cl * (vi_prev - vi)
         diag = cfac + gion + cl + cu
         mm = diag + cl * cp_prev           # diag - lower * cp, lower = -cl
-        cp = -cu / mm                      # upper / m, upper = -cu
-        dp = (rhs + cl * dp_prev) / mm
+        # one division instead of two (float64 divisions are the dearest ops on a consumer GPU):
+        # cp and dp each pick up one more rounding, ~1e-16 relative
+        r = 1.0 / mm
+        cp = -cu * r                       # upper / m, upper = -cu
+        dp = (rhs + cl * dp_prev) * r
         cp_ref[i, :] = cp
         dp_ref[i, :] = dp
         return vi, (v_nx, vi_nx), nxt2, cp, dp
