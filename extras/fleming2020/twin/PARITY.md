@@ -343,7 +343,7 @@ the pre-change twin step by step: rasters identical, LFP identical, voltages wit
 (cortical collaterals; every other population bit-identical). Only the one-division change alters
 rounding.
 
-### Speed push, round 2 (dec 14 2026; waiting on its GPU gate)
+### Speed push, round 2 (dec 14 2026)
 
 What the round-1 profile (256 float64 copies, 5.3 ms of GPU per step) showed besides the cable kernel
 (71%), and what we changed:
@@ -386,7 +386,31 @@ its sweep in a later commit. From `extras/fleming2020`:
 
     scruff --gpu -n fleming-speed-gate-2 -- bash twin/parity/speed_gate.sh twin/runs/speed-push/gate-2
 
-## Mixed precision (dec 14 2026; its GPU job not yet run)
+**GPU gate: pass** (`runs/speed-push/gate-2/summary.txt`, dec 14).
+- Step (b) on seed 0: no divergence from NEURON in 1.5 s, identical spike counts, max |dv| 3.47e-6 mV,
+  as before.
+- Against round 1, step (b)'s 150,000 steps: rasters identical, voltages within 6.1e-11 mV (cortical
+  cells only), LFP within 8.3e-16 relative. Batched with DBS (12 copies, 4000 steps, the kernel on the
+  GPU): spikes identical, state within 2.3e-10 mV, LFP within 5.9e-16.
+- Batch identity on the GPU (float64, the kernel; 1, 12 and 256 copies; 50,000 steps): pass, bit for bit.
+
+| Copies | float64 round 1 | float64 round 2 |
+|---|---|---|
+| 12 | 95 | 89 |
+| 96 | 416 | 598 |
+| 256 | 567 | 655 (709 at 64 lanes / 1-2 warps) |
+| 1,024 | 630 | 621 |
+
+(sim ms/s summed over copies, the default block shape of each round.) Without the barrier, 256 copies
+ran at 623, so the barrier gives about 5 %. float32 at 256 copies: 3,143. The block sweep at 256 float64
+copies: 64/1 709, 64/2 708, 32/1 666, 128/2 664, 128/4 661, 32/2 413, 64/4 412; the default is now
+64 lanes / 2 warps. Profile at 256 copies (default shape): 7.8 s of GPU per 2000 steps, the kernel 75 %.
+
+Against the morning's baseline, float64 at 256 copies went from 375 to about 709 sim ms/s (1.9x), and at
+96 copies from 289 to 598 (2.1x). The Table 2 float64 chunk of seeds 16-23 (104 copies), on round 1's
+code, took 9.1 h against 14.6 h for seeds 2-9 before the speed push.
+
+## Mixed precision (dec 14 2026)
 
 float32 with chosen pieces in float64, as the fast mode for big sweeps (§ Held-out set). A spec names a
 base and the pieces that differ from it, e.g. `f32+cells64+lfp64` (`fleming_twin/precision.py`;

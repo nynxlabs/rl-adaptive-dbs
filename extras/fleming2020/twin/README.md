@@ -70,7 +70,7 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   lists the rows it integrates. Each sweep divides once per row (the forward sweep's pivot; the
   backward sweep's gate time constants together), which moves float64 rounding only. The lanes per
   program and warps (`FLEMING_TWIN_BLK`, `FLEMING_TWIN_WARPS`) are settings for timing; the default
-  (128 lanes, Triton's 4 warps) will follow the round-2 gate's measured sweep. `parity/speed_gate.sh` re-runs step (b), compares against an
+  is 64 lanes and 2 warps, the fastest in the round-2 gate's sweep (PARITY.md § Speed push, round 2). `parity/speed_gate.sh` re-runs step (b), compares against an
   earlier build, times the step, sweeps the block shape and checks batch identity, as one GPU job.
 
 ## Environment

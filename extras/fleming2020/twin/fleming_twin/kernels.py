@@ -28,8 +28,8 @@ from . import cable, mech
 
 # lanes per program and warps per program (default 4: one lane per thread at 128). The environment
 # overrides are for timing other shapes (parity/speed_gate.sh); the arithmetic per lane is the same.
-BLK = int(os.environ.get("FLEMING_TWIN_BLK", "128"))
-WARPS = int(os.environ.get("FLEMING_TWIN_WARPS", "0")) or None
+BLK = int(os.environ.get("FLEMING_TWIN_BLK", "64"))
+WARPS = int(os.environ.get("FLEMING_TWIN_WARPS", "2")) or None
 G = cable.GEOM
 NN = G.n
 C0 = int(G.collateral[0])
