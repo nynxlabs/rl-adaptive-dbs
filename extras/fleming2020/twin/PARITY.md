@@ -318,3 +318,27 @@ the step (c) DBS runs agree: 53 min didn't reach 3.52 s). The live 12-run Table 
 float32 copies (7.1 sim ms/s per copy) is ~15x one NEURON run; in total throughput it's ~280x the
 12-wide NEURON job. These NEURON figures were taken on a loaded machine; a quiet run would be
 faster.
+
+### Speed push, round 1 (dec 14 2026)
+
+The cable kernel now updates the cortical state in place, skips gates that feed no current
+(myelin K gates, soma Foust gates), reads precomputed table slopes, and divides once per row in
+the forward sweep (README § GPU cable kernel). Measured by `parity/speed_gate.sh` (one GPU job,
+`runs/speed-push/gate-1/summary.txt`), against the same script's baseline run that morning
+(`runs/speed-push/before.json`):
+
+| Copies | float64 before | float64 after | float32 before | float32 after |
+|---|---|---|---|---|
+| 12 | 61 | 95 | 421 | |
+| 96 | 289 | 416 | 1,490 | |
+| 256 | 375 | 567 (605 with 64-lane blocks) | 1,732 | 2,958 |
+| 1,024 | 396 | 630 | 1,781 | |
+
+(sim ms/s summed over copies.) At 256 copies float64, the kernel went from 9.7 s to 7.6 s of GPU
+per 2000 steps and the per-step state copies from 1.8 s to 0.2 s.
+
+**Gate: pass.** Step (b) on seed 0 (1.5 s, `--pallas`, float64): no divergence from NEURON and
+identical spike counts, max |dv| 3.47e-6 mV and LFP 7.4e-10 relative, the same as before. Against
+the pre-change twin step by step: rasters identical, LFP identical, voltages within 2.6e-10 mV
+(cortical collaterals; every other population bit-identical). Only the one-division change alters
+rounding.
