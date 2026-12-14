@@ -121,6 +121,11 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
 
 @functools.lru_cache(maxsize=None)
 def _call(lanes, dtype, dt, interpret=False):
+    """The six state arrays are updated in place (outputs 0-5 alias inputs 0-5): the backward sweep
+    reads row i before it writes it. Without the aliasing XLA copies each new (NN, lanes) array back
+    into the scan carry after every step, 6 x 2 x NN x lanes x 8 bytes (~340 MB a step at 256
+    copies). Nothing may read the old arrays after the call, or XLA copies them first instead
+    (``network.make_step`` reads the somas it needs before)."""
     row = pl.BlockSpec((NN, BLK), lambda j: (0, j))
     vec = pl.BlockSpec((BLK,), lambda j: (j,))
     col = pl.BlockSpec((NCOL, BLK), lambda j: (0, j))
@@ -130,7 +135,8 @@ def _call(lanes, dtype, dt, interpret=False):
     fac = [float(-np.expm1(-dt / tau)) for tau in (mech.KD_TAU_M, mech.KD_TAU_H)]
     return pl.pallas_call(functools.partial(_kernel, dt, *fac), grid=(pl.cdiv(lanes, BLK),),
                           in_specs=[row] * 6 + [col, vec, vec, full_c, full_t],
-                          out_specs=[row] * 8, out_shape=[sds] * 8, interpret=interpret)
+                          out_specs=[row] * 8, out_shape=[sds] * 8, input_output_aliases={k: k for k in range(6)},
+                          interpret=interpret)
 
 
 def _interpret():

@@ -209,6 +209,9 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         t_n = st["t"]
         # 1. spikes at t_n
         vals = _somas(st, B)
+        # the GPU cable kernel updates the cortical state in place: the barrier makes these reads of the
+        # old voltages happen before it, so XLA needn't copy the arrays to keep them
+        vals, ctx = jax.lax.optimization_barrier((vals, st["ctx"]))
         spk, flag = {}, {}
         for k, thr in THRESHOLD.items():
             above = vals[k] > thr
@@ -250,7 +253,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         sn = x["syn_noise"]
         i_ctx = x["ctx_bias"][:, None] + x["ctx_noise"] + sn[0]
         ve = x["is_mid"][None, :, None] * rx[:, None, :] * 1e6  # (11, B, N) mV
-        new["ctx"] = cable_step(st["ctx"], i_ctx.reshape(-1), gA("ctx").reshape(-1), gG("ctx").reshape(-1),
+        new["ctx"] = cable_step(ctx, i_ctx.reshape(-1), gA("ctx").reshape(-1), gG("ctx").reshape(-1),
                                 ve.reshape(ve.shape[0], -1), DT)
         inj = {"int": BIAS_NA["int"] + x["int_noise"] + sn[1], "stn": jnp.full((B, N), BIAS_NA["stn"], dtype),
                "gpe": BIAS_NA["gpe"] + x["gpe_dbs"], "gpi": jnp.full((B, N), BIAS_NA["gpi"], dtype),
