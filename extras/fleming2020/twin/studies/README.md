@@ -182,3 +182,36 @@ So the drive level is not what separates scenario 2 from the paper.
 - Low-drive chunk: 8.6 h.
 - 44.9 h in all; about 41 h unpaused.
 
+
+## Reading the gap: exploratory re-scores (dec 14 2026)
+
+These re-score the stored float64 runs (`studies/rescore.py`, output `scores/rescore.txt`). They
+change none of the first-pass numbers above. Each tests one paper-only reading that could explain
+the gap, ranked by a read-only review of the paper against our choices.
+
+**Half-wave rectified error.** Eq. 10 calls its error "as used in (9)", and (9) half-wave rectifies
+it. Scoring MSE on max(e, 0) instead of the signed e brings most entries much closer to the paper:
+
+| | ST | P7 | P10 | P26 / P40 |
+|---|---|---|---|---|
+| s1 paper | 7.9 | 20.6 | 14.9 | 18.9 |
+| s1 signed / rectified | 18.3 / 8.7 | 50.9 / 45.6 | 41.5 / 34.5 | 25.2 / 15.0 |
+| s2 paper | 8.6 | | 26.6 | 5.0 |
+| s2 signed / rectified | 29.1 / 15.0 | | 40.6 / 31.6 | 28.2 / 6.5 |
+| s3 paper | 6.5 | | 23.0 | 4.0 |
+| s3 signed / rectified | 43.8 / 40.9 | | 62.5 / 61.3 | 42.6 / 38.9 |
+
+Low-gain P7 and P10 in scenario 1 stay 2-3x high either way. For a fixed-gain controller the power
+pins its beta level, and P7's and P10's power match the paper within 3-11 %. So their numerator
+matches, and the paper's DBS-off MSE would have to be about 2.5x ours (off beta about 0.37 uV
+against our 0.24-0.25 uV in every segment).
+
+**Scenario 3's amplitude bound.** We bound the commanded amplitude mu at 3 mA. Under voltage
+control that is a 1.5 V cap, so the delivered current falls as the impedance rises. Self-tuning and
+P40 sit at that bound in 72 % and 75 % of periods, which explains their near-equal MSE (43.8 and
+42.6). The paper's P40 at 27.7 uW is above what this cap allows (18.9 uW over the scenario). The
+paper gives no bound and says self-tuning "maintained the LFP beta ARV at the target level" up to
+2.5 kOhm. Bounding the delivered current instead needs a rerun of scenario 3 only.
+
+Both are second-pass candidates. Whether they enter the paper-only pass or a later one is the
+maintainers' call (the freeze decision).
