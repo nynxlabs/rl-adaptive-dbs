@@ -43,7 +43,7 @@ def controllers(kind, n):
 
 
 # -- the twin's runs -------------------------------------------------------------------------------
-def run_twin(out, dtype_name, nseeds, seed_start=0):
+def run_twin(out, dtype_name, nseeds, seed_start=0, ss_ms=SS_MS, runtime_ms=RUNTIME_MS):
     import jax
     import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
@@ -56,7 +56,7 @@ def run_twin(out, dtype_name, nseeds, seed_start=0):
     t0 = time.time()
     seeds = list(range(seed_start, seed_start + nseeds))
     ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), dtype, topo=topo)  # ss(s), one per seed
-    ss.advance_to(int(round(SS_MS / network.DT)))
+    ss.advance_to(int(round(ss_ms / network.DT)))
     print("steady states: %d copies, %.0f s wall" % (ss.B, time.time() - t0), flush=True)
     # copies: OL then CL per seed from its own steady state (the keys only matter before the steady state)
     idx, keys, labels = [], [], []
@@ -67,21 +67,21 @@ def run_twin(out, dtype_name, nseeds, seed_start=0):
             labels.append(("c", s, kind))
     tw = batch.copies(ss, idx, jnp.stack(keys))
     del ss
-    loop = batch.ClosedLoop(tw, SS_MS, keep_all=True)  # the metrics need the whole LFP and spike record
+    loop = batch.ClosedLoop(tw, ss_ms, keep_all=True)  # the metrics need the whole LFP and spike record
     ctrls = []
     for g, s, kind in labels:
         ctrls.append(controllers(kind, 1)[0])
     obs = loop.start()
-    ncalls = len(np.arange(SS_MS + 2020.0, SS_MS + RUNTIME_MS + 0.01, 20.0))
+    ncalls = len(np.arange(ss_ms + 2020.0, ss_ms + runtime_ms + 0.01, 20.0))
     betas, amps = [], []
     for k in range(ncalls):
-        t_ms = SS_MS + 2020.0 + 20.0 * k - network.DT
+        t_ms = ss_ms + 2020.0 + 20.0 * k - network.DT
         a = np.array([c.update(state_value=float(b), current_time=t_ms) for c, b in zip(ctrls, obs["beta"])])
         betas.append(obs["beta"]); amps.append(a)
         if k + 1 < ncalls:
             obs = loop.step(a)
     wall = time.time() - t0
-    j_ss = int(round(SS_MS / network.DT)) // batch.LFP_EVERY
+    j_ss = int(round(ss_ms / network.DT)) // batch.LFP_EVERY
     j_end = max(tw.lfp)
     lfp = tw.lfp_series(j_ss + 1, j_end + 1)  # plain samples d[1 ..] after the steady state
     b0, b1 = j_ss, tw.n // batch.LFP_EVERY + 1
@@ -90,7 +90,7 @@ def run_twin(out, dtype_name, nseeds, seed_start=0):
     np.savez_compressed(os.path.join(out, "twin.npz"), lfp=lfp, spk=spk.astype(np.int16), beta=np.array(betas).T,
                         amp=np.array(amps).T, labels=np.array(["%s/%d/%s" % l for l in labels]),
                         meta=json.dumps({"dtype": dtype_name, "nseeds": nseeds, "seed_start": seed_start, "design": "dec11-own-steady-states", "wall_s": wall,
-                                         "kernel": tw.kernel}))
+                                         "kernel": tw.kernel, "ss_ms": ss_ms, "runtime_ms": runtime_ms}))
     print("done: %d copies, %.0f s wall" % (tw.B, wall), flush=True)
 
 
@@ -186,6 +186,9 @@ def verdict(lo, hi, d):
 def twin_sets(twin_dir, group="c", below=None):
     """Per-condition metric dicts of one group of a twin.npz (seeds < ``below`` only, when given)."""
     z = np.load(os.path.join(twin_dir, "twin.npz"))
+    meta = json.loads(str(z["meta"]))
+    if (meta.get("ss_ms", SS_MS), meta.get("runtime_ms", RUNTIME_MS)) != (SS_MS, RUNTIME_MS):
+        raise SystemExit("refusing %s: a shortened run (--ss-ms/--runtime-ms), a plumbing check only" % twin_dir)
     out = {"OFF": [], "OL": [], "CL": []}
     for i, l in enumerate(z["labels"]):
         g, s, kind = l.split("/")
@@ -278,6 +281,8 @@ def main():
     t.add_argument("--dtype", default="f64", help="f64, f32, or a per-piece spec (mixed:f32+lfp64; precision.py)")
     t.add_argument("--seeds", type=int, default=16)
     t.add_argument("--seed-start", type=int, default=0)
+    t.add_argument("--ss-ms", type=float, default=SS_MS, help="shorter: a plumbing check only (compare refuses it)")
+    t.add_argument("--runtime-ms", type=float, default=RUNTIME_MS, help="as --ss-ms; at least 2020 (the first call)")
     c = sub.add_parser("compare")
     c.add_argument("--twin", required=True)
     c.add_argument("--neuron", required=True)
@@ -294,7 +299,7 @@ def main():
     r.add_argument("--json")
     a = ap.parse_args()
     if a.cmd == "twin":
-        run_twin(a.out, a.dtype, a.seeds, a.seed_start)
+        run_twin(a.out, a.dtype, a.seeds, a.seed_start, a.ss_ms, a.runtime_ms)
     elif a.cmd == "compare":
         compare(a.twin, a.neuron, a.group, a.json, a.held_out_final, a.held_out_secondary)
     else:
