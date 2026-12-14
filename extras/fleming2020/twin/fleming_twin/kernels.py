@@ -8,7 +8,9 @@ part of a step for a block of lanes: the Foust currents, the forward sweep, the 
 the gate updates, row by row. The soma row's Pospischil current and gates (one row) stay in XLA.
 
 The arithmetic is the same as ``cable.step`` (same tables, same formulas), so float64 results agree
-with it to rounding; ``tests/test_twin.py`` (Pallas vs XLA, GPU only) checks that.
+with it to rounding; ``tests/test_twin.py`` (Pallas vs XLA; off a GPU in interpret mode) checks that.
+The one difference: gates that feed no current (the soma row's Foust gates, the myelin's K gates)
+aren't integrated here and keep their values (``LIVE``).
 """
 from __future__ import annotations
 
@@ -52,6 +54,79 @@ def _consts(dtype, dt):
     return jnp.stack(cols + [jnp.zeros_like(cols[0])], axis=1)  # (NN, 8)
 
 
+# Each row is one of three kinds, and the sweeps run each kind's own code:
+# - SOMA (row 0): the Pospischil current comes in from XLA; the Foust gates there belong to no channel.
+# - NA (the myelin, 110 of 137 rows): gl = gkv = gkd = 0, so the current is gna (v - ENa) alone, and
+#   the n, mk, hk gates there feed nothing. NEURON has no K channels on the myelin at all (parity/net.py
+#   reads NaN there), and the kernel leaves those gates as they are instead of integrating them.
+# - FULL: everything.
+# The same row arithmetic as before, minus terms that are exact zeros, so voltages and every gate that
+# drives a current come out bit for bit the same; the rows skipped hold their values.
+SOMA, NA, FULL = 0, 1, 2
+_none = (G.gna == 0) & (G.gkv == 0) & (G.gkd == 0)
+KIND = np.where(_none, SOMA, np.where((G.gkv == 0) & (G.gkd == 0), NA, FULL))
+assert KIND[0] == SOMA and np.all(KIND[1:] != SOMA)
+assert np.all(G.gl[KIND == NA] == 0)
+# rows where the kernel integrates each Foust gate; elsewhere it leaves the gate as it is
+LIVE = {"m": KIND != SOMA, "h": KIND != SOMA, "n": KIND == FULL, "mk": KIND == FULL, "hk": KIND == FULL}
+
+
+def _plan():
+    """The rows in order as runs of one kind. The ten (myelin, node) units become one loop over a
+    unit, so the kernel holds four row bodies instead of one per run."""
+    u0 = G.names.index("myelin0_0")
+    per = G.names.index("myelin1_0") - u0
+    nu = sum(1 for nm in G.names if nm.startswith("myelin") and nm.endswith("_0"))
+    nmy = sum(1 for nm in G.names if nm.startswith("myelin0_"))
+    tail = u0 + nu * per
+    plan = [(SOMA, 0, 1), (FULL, 1, u0 - 1), ("units", u0, nu, per, ((NA, 0, nmy), (FULL, nmy, per - nmy))),
+            (FULL, tail, NN - tail)]
+    rows = []
+    for seg in plan:
+        if seg[0] == "units":
+            _, s0, n, p, sub = seg
+            rows += [(k, s0 + u * p + o + j) for u in range(n) for k, o, m in sub for j in range(m)]
+        else:
+            rows += [(seg[0], seg[1] + j) for j in range(seg[2])]
+    assert [i for _, i in rows] == list(range(NN)) and all(KIND[i] == k for k, i in rows), "geometry changed"
+    return plan
+
+
+PLAN = _plan()
+
+
+def _sweep(row, load, carry, reverse):
+    """carry = row(kind, i, loaded, carry) over every row in order (``reverse``: from the last). Within
+    a run of one kind, ``load(kind, i)`` (that row's gates and constants) is done a row ahead: those
+    loads don't depend on the recurrence, so their latency hides behind the arithmetic."""
+    def run(kind, start, n, c):
+        first = start + n - 1 if reverse else start
+        g = load(kind, first)
+        if n == 1:
+            return row(kind, first, g, c)
+
+        def body(j, cg):
+            c, g = cg
+            i = start + n - 1 - j if reverse else start + j
+            g_next = load(kind, jnp.maximum(i - 1, start) if reverse else jnp.minimum(i + 1, start + n - 1))
+            return row(kind, i, g, c), g_next
+        return jax.lax.fori_loop(0, n, body, (c, g))[0]
+
+    for seg in (PLAN[::-1] if reverse else PLAN):
+        if seg[0] == "units":
+            _, s0, nu, per, sub = seg
+
+            def unit(u, c, s0=s0, nu=nu, per=per, sub=sub):
+                base = s0 + per * (nu - 1 - u if reverse else u)
+                for kind, off, n in (sub[::-1] if reverse else sub):
+                    c = run(kind, base + off, n, c)
+                return c
+            carry = jax.lax.fori_loop(0, nu, unit, carry)
+        else:
+            carry = run(*seg, carry)
+    return carry
+
+
 def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, ve_ref, i0_ref, g0_ref, c_ref, tab_ref,
             vo, mo, ho, no, mko, hko, cp_ref, dp_ref):
     dtype = v_ref.dtype
@@ -73,26 +148,38 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
         j = jnp.maximum(i - C0, 0)
         return v, v + jnp.where(i >= C0, ve_ref[j, :], 0.0)
 
-    def row_g(i):  # gates and per-row constants of row i
-        return ((m_ref[i, :], h_ref[i, :], n_ref[i, :], mk_ref[i, :], hk_ref[i, :]),
-                tuple(c_ref[i, k] for k in range(7)))
+    def gates(kind, i):
+        refs = {SOMA: (), NA: (m_ref, h_ref), FULL: (m_ref, h_ref, n_ref, mk_ref, hk_ref)}[kind]
+        return tuple(r[i, :] for r in refs)
 
-    # Both sweeps load the rows they will need next while they work on this one: those loads don't
-    # depend on the recurrence, so their latency hides behind its arithmetic.
-    def fwd(i, carry):
-        vi_prev, (v, vi), (v_nx, vi_nx), (gt, cs), cp_prev, dp_prev = carry
+    def fwd_load(kind, i):  # gates and per-row constants: cfac cl cu [gl gna [gkv gkd]]
+        cols = {SOMA: (0, 1, 2), NA: (0, 1, 2, 3, 4), FULL: (0, 1, 2, 3, 4, 5, 6)}[kind]
+        return gates(kind, i), tuple(c_ref[i, k] for k in cols)
+
+    # The forward sweep also loads the potentials two rows ahead (they don't depend on the recurrence).
+    def fwd(kind, i, g, carry):
+        vi_prev, (v, vi), (v_nx, vi_nx), cp_prev, dp_prev = carry
         nxt2 = row_v(jnp.minimum(i + 2, NN - 1))
-        nxt_g = row_g(jnp.minimum(i + 1, NN - 1))
-        cfac, cl, cu, gl, gna_b, gkv_b, gkd_b = cs
-        m, h, n, mk, hk = gt
-        gna = gna_b * m * m * m * h
-        gkv = gkv_b * n
-        gkd = gkd_b * mk * hk
-        iax = gl * (v - mech.AXON_EL) + gna * (v - mech.AXON_ENA) + (gkv + gkd) * (v - mech.AXON_EK)
-        gax = gl + gna + gkv + gkd
-        soma = i == 0
-        iion = jnp.where(soma, i0_ref[...], iax)
-        gion = jnp.where(soma, g0_ref[...], gax)
+        gt, cs = g
+        cfac, cl, cu = cs[:3]
+        if kind == SOMA:
+            iion, gion = i0_ref[...], g0_ref[...]
+        elif kind == NA:  # gkv = gkd = 0 and gl = 0: the dropped terms were exact zeros
+            m, h = gt
+            gl, gna_b = cs[3:]
+            gna = gna_b * m * m * m * h
+            # adding gl (a zero) keeps these sums, not bare products: the compiler can't fuse a product
+            # into the next sum (an FMA, rounded once), so the rounding stays FULL's
+            iion = gna * (v - mech.AXON_ENA) + gl
+            gion = gna + gl
+        else:
+            gl, gna_b, gkv_b, gkd_b = cs[3:]
+            m, h, n, mk, hk = gt
+            gna = gna_b * m * m * m * h
+            gkv = gkv_b * n
+            gkd = gkd_b * mk * hk
+            iion = gl * (v - mech.AXON_EL) + gna * (v - mech.AXON_ENA) + (gkv + gkd) * (v - mech.AXON_EK)
+            gion = gl + gna + gkv + gkd
         rhs = -iion + cu * (vi_nx - vi) + cl * (vi_prev - vi)
         diag = cfac + gion + cl + cu
         mm = diag + cl * cp_prev           # diag - lower * cp, lower = -cl
@@ -100,33 +187,38 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
         dp = (rhs + cl * dp_prev) / mm
         cp_ref[i, :] = cp
         dp_ref[i, :] = dp
-        return vi, (v_nx, vi_nx), nxt2, nxt_g, cp, dp
+        return vi, (v_nx, vi_nx), nxt2, cp, dp
 
     z = jnp.zeros(v_ref.shape[1:], dtype)
-    jax.lax.fori_loop(0, NN, fwd, (z, row_v(0), row_v(1), row_g(0), z, z))
+    _sweep(fwd, fwd_load, (z, row_v(0), row_v(1), z, z), reverse=False)
 
     def row_b(i):
-        return dp_ref[i, :], cp_ref[i, :], v_ref[i, :], m_ref[i, :], h_ref[i, :], n_ref[i, :], mk_ref[i, :], hk_ref[i, :]
+        return dp_ref[i, :], cp_ref[i, :], v_ref[i, :]
 
-    def bwd(k, carry):
-        x_next, cur = carry
-        i = NN - 1 - k
+    cn = lambda y, yinf, tau: y + (-jnp.expm1(-dt / tau)) * (yinf - y)
+    ck = lambda y, yinf, fac: y + fac * (yinf - y)  # constant tau: the factor is a constant
+
+    # The backward sweep loads the next row's dp, cp, v while it works on this one. Writing the state
+    # in place is safe: row i's inputs were all read before row i is written.
+    def bwd(kind, i, gt, carry):
+        x_next, (dp, cp, v) = carry
         nxt = row_b(jnp.maximum(i - 1, 0))
-        dp, cp, v, m, h, n, mk, hk = cur
         x = dp - cp * x_next
         vn = v + x
-        f = lookup(vn)
-        cn = lambda y, yinf, tau: y + (-jnp.expm1(-dt / tau)) * (yinf - y)
-        ck = lambda y, yinf, fac: y + fac * (yinf - y)  # constant tau: the factor is a constant
         vo[i, :] = vn
-        mo[i, :] = cn(m, f(K_MINF), f(K_TAUM))
-        ho[i, :] = cn(h, f(K_HINF), f(K_TAUH))
-        no[i, :] = cn(n, f(K_NINF), f(K_TAUN))
-        mko[i, :] = ck(mk, f(K_MKINF), FAC_KD_M)
-        hko[i, :] = ck(hk, f(K_HKINF), FAC_KD_H)
+        if kind != SOMA:
+            f = lookup(vn)
+            m, h = gt[:2]
+            mo[i, :] = cn(m, f(K_MINF), f(K_TAUM))
+            ho[i, :] = cn(h, f(K_HINF), f(K_TAUH))
+            if kind == FULL:
+                n, mk, hk = gt[2:]
+                no[i, :] = cn(n, f(K_NINF), f(K_TAUN))
+                mko[i, :] = ck(mk, f(K_MKINF), FAC_KD_M)
+                hko[i, :] = ck(hk, f(K_HKINF), FAC_KD_H)
         return x, nxt
 
-    jax.lax.fori_loop(0, NN, bwd, (z, row_b(NN - 1)))
+    _sweep(bwd, gates, (z, row_b(NN - 1)), reverse=True)
 
 
 @functools.lru_cache(maxsize=None)

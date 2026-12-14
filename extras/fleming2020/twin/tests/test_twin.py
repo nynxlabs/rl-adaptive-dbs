@@ -133,7 +133,10 @@ def test_pallas_cable_step_matches_xla(lanes):
     sa, sb = s, s
     for _ in range(50):
         sa, sb = a(sa), b(sb)
-    assert max(float(jnp.max(jnp.abs(sa[k] - sb[k]))) for k in sa) < 1e-9
+    live = {k: kernels.LIVE.get(k, slice(None)) for k in sa}
+    assert max(float(jnp.max(jnp.abs(sa[k][live[k]] - sb[k][live[k]]))) for k in sa) < 1e-9
+    for k, rows in kernels.LIVE.items():  # gates that feed no current (soma; K on the myelin) stay put
+        assert np.array_equal(np.asarray(sb[k])[~rows], np.asarray(s[k])[~rows])
 
 
 @needs_upstream
