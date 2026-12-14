@@ -15,15 +15,20 @@ aren't integrated here and keep their values (``LIVE``).
 from __future__ import annotations
 
 import functools
+import os
 
 import numpy as np
 import jax
 import jax.numpy as jnp
 from jax.experimental import pallas as pl
+from jax.experimental.pallas import triton as pl_triton
 
 from . import cable, mech
 
-BLK = 128
+# lanes per program and warps per program (default 4: one lane per thread at 128). The environment
+# overrides are for timing other shapes (parity/speed_gate.sh); the arithmetic per lane is the same.
+BLK = int(os.environ.get("FLEMING_TWIN_BLK", "128"))
+WARPS = int(os.environ.get("FLEMING_TWIN_WARPS", "0")) or None
 G = cable.GEOM
 NN = G.n
 C0 = int(G.collateral[0])
@@ -241,6 +246,7 @@ def _call(lanes, dtype, dt, interpret=False):
     return pl.pallas_call(functools.partial(_kernel, dt, *fac), grid=(pl.cdiv(lanes, BLK),),
                           in_specs=[row] * 6 + [col, vec, vec, full_c, full_t],
                           out_specs=[row] * 8, out_shape=[sds] * 8, input_output_aliases={k: k for k in range(6)},
+                          compiler_params=None if interpret or WARPS is None else pl_triton.CompilerParams(num_warps=WARPS),
                           interpret=interpret)
 
 
