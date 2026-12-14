@@ -114,3 +114,72 @@ scenario 2 low-drive study as one 4-seed chunk (Devin's pick, dec 12).
 We report the mean, sd and range over the 16 seeds next to the paper's printed Table 2. Against
 NEURON's partial Table 2 logs (seed 0) the windows are 0-52.6 s (scenarios 1 and 3) and 0-70.4 s
 (scenario 2).
+
+## Table 2 rerun results (float64, scored dec 14 2026)
+
+Unsealed with the float64 step (c) verdict (`runs/verdict-c/f64.json`: pass, 16 seeds). 16 seeds,
+130 s, Table 2's own scoring, paper-only checkout 85ccf33. Commands:
+`selftuning.py summary --unseal ...` and `compare_table2.py --unseal ...`. Outputs are in
+`runs/table2-f64/scores/`.
+
+**Against the paper's printed Table 2.** Twin values are mean [min, max] over 16 seeds; the paper
+prints one number per cell.
+
+| Scenario | Controller | MSE % of off: paper | MSE % of off: twin | Power uW: paper | Power uW: twin |
+|---|---|---|---|---|---|
+| 1 target | self-tuning | 7.9 | 18.3 [16.6, 20.0] | 11.0 | 11.8 [11.4, 12.2] |
+| 1 target | P7 | 20.6 | 50.9 [47.3, 53.4] | 6.9 | 6.2 [5.9, 6.4] |
+| 1 target | P10 | 14.9 | 41.5 [37.7, 44.3] | 9.3 | 9.6 [9.4, 9.7] |
+| 1 target | P26 | 18.9 | 25.2 [21.7, 28.6] | 28.2 | 17.7 [17.3, 18.0] |
+| 2 beta | self-tuning | 8.6 | 29.1 [26.2, 30.7] | 17.9 | 10.3 [9.8, 10.8] |
+| 2 beta | P10 | 26.6 | 40.6 [35.7, 43.7] | 6.6 | 5.9 [5.7, 6.1] |
+| 2 beta | P40 | 5.0 | 28.2 [26.7, 30.6] | 34.8 | 19.4 [19.1, 19.6] |
+| 3 impedance | self-tuning | 6.5 | 43.8 [39.2, 46.1] | 11.2 | 13.0 [12.6, 13.3] |
+| 3 impedance | P10 | 23.0 | 62.5 [58.4, 65.1] | 6.2 | 7.2 [7.1, 7.4] |
+| 3 impedance | P40 | 4.0 | 42.6 [39.6, 44.9] | 27.7 | 14.3 [14.2, 14.4] |
+
+What carries over and what doesn't:
+- **The orderings hold in every scenario, as means.**
+  - Scenario 1: self-tuning has the lowest MSE.
+  - Scenarios 2 and 3: P40 < self-tuning < P10 in MSE.
+  - Power: low gain < self-tuning < high gain.
+  - Self-tuning and P40 are close in scenarios 2 and 3, though: 29.1 vs 28.2 and 43.8 vs 42.6, with
+    overlapping seed ranges.
+- **The MSE values don't.** The twin's MSE is 1.3-10x the paper's, worst for the high-gain and
+  self-tuning controllers in scenarios 2-3, which the paper puts at 4-9 %.
+- **Power differs at high gain.** It is close at low and middle gain, but the twin's P26 and P40 use
+  ~40-50 % less power than printed. Self-tuning in scenario 2 uses 10.3 uW against the printed 17.9.
+- **The gap is upstream of the twin.** Over the windows NEURON's partial Table 2 logs cover (seed 0,
+  below), NEURON scores like the twin. So the gap to the paper is in the paper-only reproduction
+  (scenario, controller and scoring choices made from the paper's text), not the GPU port.
+
+**Against NEURON's partial Table 2 logs** (seed 0, read-only; windows 0-52.6 s for scenarios 1 and
+3, 0-70.4 s for scenario 2; `scores/vs-neuron.txt`).
+- MSE and power: NEURON falls inside the twin's 16-seed range for 13 of 20 numbers. The
+  exceptions:
+  - Scenario 1 self-tuning power: NEURON 7.99 uW is below the twin's minimum, 8.32. The twin drives
+    a little harder, in line with float64's closed-loop A lean in step (c), +5 % at t about 1.
+  - Scenario 2 MSE: NEURON is at or above the twin's top for all three controllers (self-tuning
+    34.2 vs 30.4 [27.3, 35.2]; P10 48.5 vs max 47.3; P40 36.5 vs max 34.4).
+    - The twin's DBS-off beta in 40-70 s, 0.0812 [0.0758, 0.0860], sits above NEURON's 0.0757.
+    - A larger DBS-off reference lowers MSE as a % of off, which accounts for part of this.
+  - Power for P7, P10 and P40 also sits at the edge of the twin's range.
+- This is one NEURON seed against 16 and wasn't pre-registered. It's a consistency check, not a test.
+
+**Scenario 2 low-drive study** (4 seeds). The level barely moves anything:
+
+| Low drive | self-tuning MSE % | P10 MSE % | P40 MSE % |
+|---|---|---|---|
+| 0.212 nA | 29.9 | 41.6 | 28.2 |
+| 0.2195 nA | 28.7 | 39.1 | 27.2 |
+| 0.218 nA (16 seeds) | 29.1 | 40.6 | 28.2 |
+
+So the drive level is not what separates scenario 2 from the paper.
+
+**Wall time** (dev-work pauses included):
+- Seeds 0-1: 9.1 h.
+- Seeds 2-9: 14.6 h.
+- Seeds 10-15: 12.6 h.
+- Low-drive chunk: 8.6 h.
+- 44.9 h in all; about 41 h unpaused.
+

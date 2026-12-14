@@ -134,7 +134,8 @@ tiers:
     command: "scruff --bg --gpu --priority low bash twin/studies/table2_queue.sh <paper-only selftuning checkout> f64 (float64: seeds 0-1, then 8-seed chunks 2-9 and 10-15, s2 low-drive seeds 0-3 in one chunk; sealed; float64 since dec 12, when float32 failed step (c): its partial f32 runs were set aside unscored in twin/runs/table2-f32-discarded-dec12); after (c): selftuning.py summary --unseal <verdict.json>; compare_table2.py --unseal <verdict.json>"
     sealed: "runs stored but not scored until step (c) has a verdict (Devin's rule, dec 11): f32 pass -> unseal and score; f32 fail and f64 pass -> discard, rerun in f64; (c) fail -> discard, fix, rerun. Enforced: SEALED file + --unseal check"
     scoring: "Table 2's: every 20 ms step of 130 s, relative signed MSE as % of the same seed's DBS-off run (scenario 3 against scenario 1's), pulse power at Z(t); mean, sd and range over seeds next to the paper's printed Table 2. NEURON's partial Table 2 logs (seed 0) over 0-52.6 s (s1, s3) and 0-70.4 s (s2)"
-    status: running
+    result: "scored dec 14 2026 (float64, 16 seeds, unsealed with the step (c) float64 verdict): orderings match the paper in all three scenarios, MSE 1.3-10x the printed values, high-gain power ~40-50 % lower; NEURON's partial seed-0 logs score like the twin (twin/studies/README.md § Table 2 rerun results)"
+    status: done
 
   - id: speed
     name: "throughput table"
