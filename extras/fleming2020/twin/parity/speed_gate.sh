@@ -173,7 +173,7 @@ for p in sorted(glob.glob(os.path.join(out, "blk-*.json"))):
 if blk:
     best = max(blk)
     print("block shapes (lanes-w-warps), fastest first: " + ", ".join("%s %.0f" % (s, v) for v, s in sorted(blk, reverse=True)))
-    print("best block shape: %s (%.2f sim ms/s); the default is 128 lanes, Triton's default warps (4)" % (best[1], best[0]))
+    print("best block shape: %s (%.2f sim ms/s); the default is 64 lanes, 2 warps (FLEMING_TWIN_BLK / FLEMING_TWIN_WARPS)" % (best[1], best[0]))
 k = load("profile-f64-256/kernels.json")
 if k:
     print("profile 256 f64: %.2f s GPU per %d steps" % (k["gpu_s"], k["steps"]))
