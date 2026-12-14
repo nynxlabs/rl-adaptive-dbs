@@ -35,6 +35,17 @@ TAB = np.concatenate([t.data for t in TABLES], axis=0)
 K_MINF, K_TAUM, K_HINF, K_TAUH, K_NINF, K_TAUN, K_MKINF, K_HKINF = range(8)
 
 
+@functools.lru_cache(maxsize=None)
+def _tab(dtype):
+    """The tables as the kernel reads them: for row k and interval i, (value at i, value at i+1 minus
+    it) side by side. The difference is the one the interpolation lo + th * (hi - lo) takes, rounded
+    the same way, so precomputing it changes no result and saves an op per table read."""
+    t = np.asarray(TAB, dtype)
+    d = np.zeros_like(t)
+    d[:, :-1] = t[:, 1:] - t[:, :-1]
+    return np.stack([t, d], axis=-1).reshape(-1)
+
+
 def _consts(dtype, dt):
     c = cable._consts(dtype, dt)
     cols = [c[k][:, 0] for k in ("cfac", "cl", "cu", "gl", "gna", "gkv", "gkd")]
@@ -53,9 +64,8 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
         i = i.astype(jnp.int32)
 
         def f(k):
-            lo = tab_ref[k * NT + i]
-            hi = tab_ref[k * NT + i + 1]
-            return lo + th * (hi - lo)
+            j = 2 * (k * NT + i)
+            return tab_ref[j] + th * tab_ref[j + 1]  # lo + th * (hi - lo)
         return f
 
     def row_v(i):  # (membrane, intracellular) potential at row i: intracellular adds Ve on the collateral
@@ -130,7 +140,7 @@ def _call(lanes, dtype, dt, interpret=False):
     vec = pl.BlockSpec((BLK,), lambda j: (j,))
     col = pl.BlockSpec((NCOL, BLK), lambda j: (0, j))
     full_c = pl.BlockSpec((NN, 8), lambda j: (0, 0))
-    full_t = pl.BlockSpec((8 * NT,), lambda j: (0,))
+    full_t = pl.BlockSpec((8 * NT * 2,), lambda j: (0,))
     sds = jax.ShapeDtypeStruct((NN, lanes), dtype)
     fac = [float(-np.expm1(-dt / tau)) for tau in (mech.KD_TAU_M, mech.KD_TAU_H)]
     return pl.pallas_call(functools.partial(_kernel, dt, *fac), grid=(pl.cdiv(lanes, BLK),),
@@ -155,7 +165,7 @@ def cable_step(s, i_soma_nA, gA, gG, ve_coll, dt):
     g0 = sg + ks * (gA + gG)
     ve = jnp.zeros((NCOL, lanes), dtype) if ve_coll is None else ve_coll
     outs = _call(lanes, jnp.dtype(dtype), float(dt), _interpret())(v, s["m"], s["h"], s["n"], s["mk"], s["hk"], ve, i0, g0,
-                                                      _consts(dtype, dt), jnp.asarray(TAB.reshape(-1), dtype))
+                                                      _consts(dtype, dt), jnp.asarray(_tab(np.dtype(dtype))))
     vn, m, h, n, mk, hk = outs[:6]
     out = dict(v=vn, m=m, h=h, n=n, mk=mk, hk=hk)
     out.update(cable.soma_gates(s, vn[0], dt))
