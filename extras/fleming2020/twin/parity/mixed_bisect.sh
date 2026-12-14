@@ -11,8 +11,7 @@
 #    3.52 s) into OUT/<spec>/twin.npz; a spec whose twin.npz is already there is kept (re-queue to resume);
 # 2. stats.py compare-twin against the float64 twin (REF_F64, step (c)'s twin-c2/f64): the tuning
 #    criterion. Tuning uses seeds 0-15 and the float64 twin only (PARITY.md § Held-out set);
-# 3. stats.py compare against NEURON's step (c) runs (NEURON_C, seeds 0-15): reported, not a tuning
-#    criterion;
+# 3. no NEURON comparison: PARITY.md § Held-out set scores the search only against the float64 twin;
 # 4. speed.py: one 20 ms chunk at 256 copies, timed (median of 3, after one to compile).
 # Then a summary table (OUT/summary.txt, OUT/summary.json). Every python call runs under `timeout`.
 #
@@ -99,7 +98,6 @@ for spec in "${CONFIGS[@]}"; do
   TW=$D
   (( SMOKE )) && TW=$RUNS/twin-c2/f32  # the stand-in (see above)
   step "$spec/vs-f64" "$T_CMP" "$PY" -I twin/parity/stats.py compare-twin --twin "$TW" --ref "$REF" --json "$D/vs-f64.json"
-  step "$spec/vs-neuron" "$T_CMP" "$PY" -I twin/parity/stats.py compare --twin "$TW" --neuron "$NEURON" --json "$D/vs-neuron.json"
   step "$spec/speed" "$T_SPEED" "$PY" -I twin/parity/speed.py --out "$D/speed.json" --dtypes "$spec" "${SPEEDARGS[@]}"
 done
 
@@ -141,7 +139,6 @@ for spec in configs:
     row["wall_s_per_20ms"] = sp.get("wall_s_per_20ms")
     row["speed_error"] = sp.get("error")
     row["vs_f64"] = pick(load(spec, "vs-f64.json"))
-    row["vs_neuron"] = pick(load(spec, "vs-neuron.json"))
     table.append(row)
 f64 = next((r for r in table if r["spec"] == "f64" and r["sim_ms_per_s"]), None)
 f32 = next((r for r in table if r["spec"] == "f32" and r["sim_ms_per_s"]), None)
@@ -158,8 +155,7 @@ def cell(r, rel=False):
 def fmt_time(s):
     return "-" if s is None else "%5.0f min" % (s / 60)
 
-for title, key in (("against the float64 twin (twin-c2/f64): the tuning criterion", "vs_f64"),
-                   ("against NEURON step (c), seeds 0-15: reported only, not a tuning criterion", "vs_neuron")):
+for title, key in (("against the float64 twin (twin-c2/f64): the tuning criterion", "vs_f64"),):
     print()
     print("== %s ==" % title)
     print("diff = config - reference, 90% CI; * = the CI excludes 0 (a lean). B_ctrl in % of the reference mean.")
@@ -187,7 +183,7 @@ for r in table:
         print("speed error, %s: %s" % (r["spec"], r["speed_error"]))
 print()
 print("The f64 row is this code's float64 twin against twin-c2/f64: two float64 samples, the comparison's noise floor.")
-print("Pass/fail is step (c)'s pre-registered test (PARITY.md (c)); which config is frozen is the maintainers' call.")
+print("Pass/fail is step (c)'s pre-registered test (PARITY.md (c)); the frozen config follows the rule in PARITY.md § Mixed precision.")
 json.dump(dict(smoke=smoke, rows=table), open(os.path.join(out, "summary.json"), "w"), indent=1)
 EOF
 log "done"

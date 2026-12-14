@@ -424,5 +424,16 @@ under this code, whose distance from `twin-c2/f64` is the spread between two flo
 **A caution for reading it.** Pure float32 already passes the pre-registered test against the float64
 twin on seeds 0-15 (CL A +0.067 [-0.007, +0.140] vs delta 0.187, CL P +0.165 [-0.014, +0.345] vs 0.408;
 only CL B_ctrl leans, +7.0 % [+1.1, +12.8]). So that verdict can't separate specs: the job reports each
-diff with its CI, and the `f64` row shows how far apart two float64 samples land. Which spec is frozen,
-and by what rule, is the maintainers' call, to be written here before the job's results are read.
+diff with its CI, and the `f64` row shows how far apart two float64 samples land.
+
+**Freeze rule (written dec 14 2026, before the bisection job ran).** The frozen spec is the fastest one
+that, against the float64 twin on seeds 0-15:
+1. passes step (c)'s test on every metric;
+2. shows no lean on the controller readout: the 90 % CIs of OL B_ctrl and CL B_ctrl both contain 0
+   (B_ctrl is where float32's bias shows, +7.0 % [+1.1, +12.8]);
+3. runs at least 2x as fast as the `f64` spec at 256 copies.
+
+Specs within 5 % of each other in speed count as tied, and a tie goes to the spec with more pieces in
+float64. The rule is applied once, to this job's results: no spec is added, rerun or tuned after they
+are read. If no spec qualifies, nothing is frozen and float64 stays the only trusted mode. The frozen
+spec and its commit then go to the held-out judgment (§ Held-out set).
