@@ -155,15 +155,14 @@ What carries over and what doesn't:
 
 **Against NEURON's partial Table 2 logs** (seed 0, read-only; windows 0-52.6 s for scenarios 1 and
 3, 0-70.4 s for scenario 2; `scores/vs-neuron.txt`).
-- MSE and power: NEURON falls inside the twin's 16-seed range for 13 of 20 numbers. The
-  exceptions:
+- MSE and power: NEURON falls inside the twin's 16-seed range for 17 of 20 numbers. The 3
+  outside, plus one near the edge:
   - Scenario 1 self-tuning power: NEURON 7.99 uW is below the twin's minimum, 8.32. The twin drives
     a little harder, in line with float64's closed-loop A lean in step (c), +5 % at t about 1.
-  - Scenario 2 MSE: NEURON is at or above the twin's top for all three controllers (self-tuning
-    34.2 vs 30.4 [27.3, 35.2]; P10 48.5 vs max 47.3; P40 36.5 vs max 34.4).
+  - Scenario 2 MSE: NEURON is above the twin's top for P10 (48.5 vs max 47.3) and P40 (36.5 vs max
+    34.4), and near it for self-tuning (34.2 vs 30.4 [27.3, 35.2]).
     - The twin's DBS-off beta in 40-70 s, 0.0812 [0.0758, 0.0860], sits above NEURON's 0.0757.
     - A larger DBS-off reference lowers MSE as a % of off, which accounts for part of this.
-  - Power for P7, P10 and P40 also sits at the edge of the twin's range.
 - This is one NEURON seed against 16 and wasn't pre-registered. It's a consistency check, not a test.
 
 **Scenario 2 low-drive study** (4 seeds). The level barely moves anything:
