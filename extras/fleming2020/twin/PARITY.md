@@ -342,3 +342,46 @@ identical spike counts, max |dv| 3.47e-6 mV and LFP 7.4e-10 relative, the same a
 the pre-change twin step by step: rasters identical, LFP identical, voltages within 2.6e-10 mV
 (cortical collaterals; every other population bit-identical). Only the one-division change alters
 rounding.
+
+### Speed push, round 2 (dec 14 2026; waiting on its GPU gate)
+
+What the round-1 profile (256 float64 copies, 5.3 ms of GPU per step) showed besides the cable kernel
+(71%), and what we changed:
+
+- **The "transpose" fusions are the point cells' arithmetic, not a layout problem.** The two
+  `..._select_transpose_fusion` kernels (7.6% + 6.8%) and the `..._reduce_select_fusion` (5.1%) hold the
+  float64 arithmetic of every point cell and synapse (STN and GP rates by formula: ~75 `exp`/`expm1`
+  and ~50 divisions per step for each cell index across the five populations). XLA had merged it with
+  the synapses' arrival reductions over each target's sources and the fan-in gathers (which it lays
+  out as small transposes), and emitted each merged fusion as a tiled transpose or a reduction: far
+  fewer threads than an elementwise fusion, about 45% of the card's float64 rate by our op count. The cable's (rows, lanes) layout plays no part. The
+  step now puts an optimization barrier between the arrivals (`synapse.arrivals`) and the state machine
+  (`synapse.apply`), so the cell arithmetic can fuse as plain elementwise loops. No arithmetic changes.
+  Expected: those 1.03 ms per step to ~0.6 ms, about 7% faster; `FLEMING_TWIN_SPLIT=0` turns it off, and
+  the gate times both.
+- **The backward sweep divides once per row** for the gate time constants (-dt / tau for m and h, and n
+  on the nodes, from one division and a few products), as the forward sweep already did for its pivot.
+  By our count of float64 operations per row (the kernel runs near the card's float64 rate), about 5% of
+  the kernel, ~4% of a step. Rounding only.
+- **The GPe DBS input is built per step** instead of as an (L+1, B, N) array per chunk: 410 MB at 256
+  float64 copies, half the peak memory (1.6 GB at 1,024). No arithmetic changes; no speed change expected.
+- **The LFP is summed cell by cell in a fixed order** instead of as a dot. On the CPU, the same seed alone
+  and in 3 or 6 copies gave LFPs 1 ulp apart (identical states): the dot's summation order depends on
+  the batch's shape, and in a closed loop the LFP sets the stimulation. Rounding only.
+
+**CPU checks against round 1 (3f643e2)** (`parity/build_ab.py`, float64, DBS on, 3 copies, 2000 steps;
+`parity/speed_gate.sh --smoke`): with the XLA step every state leaf and the spikes are bit-identical and
+the LFP is within 7e-16 relative (the fixed-order sum); with the kernel (Pallas interpret mode, 1000
+steps) voltages are within 1.1e-12 mV and spikes identical; the cable step alone from a random state,
+200 steps at 100 and 300 lanes, within 9e-13 mV; step (b)'s replay (the smoke's 5 ms, one copy, interpret
+mode) within 7e-15 mV with identical rasters. `parity/batch_identity.py` passes on the CPU (1 vs 3
+and 6 copies, every state leaf, LFP sample, spike bin and amplitude).
+
+The GPU gate (`parity/speed_gate.sh`, one job) re-runs step (b) and compares against round 1 step by
+step and batched with DBS, times float64 at 12-1,024 copies with a profile, sweeps the kernel's block
+shape (32/1 32/2 64/1 64/2 64/4 128/2 128/4 lanes/warps; round 1 measured 605 sim ms/s at 64/2 against
+567 at the default 128/4), times the step without the barrier, runs the batch-identity check on the GPU
+(1, 12 and 256 copies, the Pallas kernel) and times float32. The kernel's default block shape follows
+its sweep in a later commit. From `extras/fleming2020`:
+
+    scruff --gpu -n fleming-speed-gate-2 -- bash twin/parity/speed_gate.sh twin/runs/speed-push/gate-2

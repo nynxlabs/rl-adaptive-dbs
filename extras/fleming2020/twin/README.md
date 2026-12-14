@@ -54,6 +54,11 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   into several seeds) with new noise keys.
 - **Chunks:** a run advances in compiled 20 ms chunks; the noise is drawn by absolute time, so how a
   run is cut doesn't change it (`tests/test_twin.py`).
+- **Batch size:** a copy's run shouldn't depend on how many copies share its batch, so nothing in a
+  step mixes copies, and the LFP is summed cell by cell in a fixed order rather than as a dot (whose
+  summation order XLA picks per shape). `parity/batch_identity.py` checks it bit for bit on the Table 2
+  path (steady state, copies, DBS off, closed loop); on the CPU it holds, on the GPU it is part of the
+  round-2 gate (PARITY.md § Speed push, round 2).
 - **Precision:** `float64` is the reference (the parity steps); `float32` is 4.5-8x faster on our
   RTX 3070, whose float64 rate is 1/64 of its float32 rate. float32 keeps spike counts and the
   seed statistics but not NEURON's exact trajectory (PARITY.md).
@@ -62,8 +67,11 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   rounding in float64 (`tests/test_twin.py` checks 1e-9 mV, off a GPU with the kernel in Pallas'
   interpret mode). The kernel skips gates that feed no current (the soma row's Foust gates, the K
   gates on the myelin, where NEURON has no K channels), which keep their values; `kernels.LIVE`
-  lists the rows it integrates. `parity/speed_gate.sh` re-runs step (b), compares against an
-  earlier build and times the step, as one GPU job.
+  lists the rows it integrates. Each sweep divides once per row (the forward sweep's pivot; the
+  backward sweep's gate time constants together), which moves float64 rounding only. The lanes per
+  program and warps (`FLEMING_TWIN_BLK`, `FLEMING_TWIN_WARPS`) are settings for timing; the default
+  (128 lanes, Triton's 4 warps) will follow the round-2 gate's measured sweep. `parity/speed_gate.sh` re-runs step (b), compares against an
+  earlier build, times the step, sweeps the block shape and checks batch identity, as one GPU job.
 
 ## Environment
 
