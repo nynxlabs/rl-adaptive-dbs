@@ -45,7 +45,7 @@ SEAL = "SEALED"
 
 def seal(out):
     """Mark a study sealed: its runs may be stored but not scored until step (c) has passed
-    (Devin's rule for the Table 2 rerun, dec 11; twin/studies/README.md)."""
+    (the maintainers' rule for the Table 2 rerun, dec 11; twin/studies/README.md)."""
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, SEAL)
     if not os.path.exists(path):

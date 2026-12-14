@@ -9,8 +9,8 @@
 #         deviation    the twin knowingly behaves differently from the NEURON model
 #   source: reference-code  (the authors' code at the pinned commit, plus NEURON / PyNN as it runs it)
 #   status: proposed   not yet checked against NEURON
-#           testing    checked by a parity tier (tested_on says which, and the result); Devin adopts
-#           adopted / rejected / superseded: Devin's calls only. No agent sets 'adopted' here.
+#           testing    checked by a parity tier (tested_on says which, and the result); the maintainers adopt
+#           adopted / rejected / superseded: the maintainers' calls only. No agent sets 'adopted' here.
 #   evidence: 'replaces:' the NEURON-side file:line the choice stands in for; 'twin:' where the twin
 #           implements it; 'check:' where it is tested. Every path is relative to the repo root.
 #           Upstream line numbers are for the checkout fetch.py makes (the pinned commit with our
@@ -376,7 +376,7 @@ entries:
     value: {neuron: "after run_from_steady_state the DBS script's cortical and interneuron NoisyCurrentSource noise (generated for 6000 ms on) is never applied: runs from one steady state are bit-identical whatever numpy's seed",
             twin: "no membrane noise in a run continued from a steady state (batch.copies sets noise_until_ms at the copy point); noise as before up to the steady state"}
     source: reference-code
-    reason: "Found at step (c)'s dec 11 interim look: NEURON seeds s and s + 5 (same steady state, different numpy seed) gave bit-identical spikes and LFP over 3.52 s, OL and CL. The noise vectors PyNN generated for seeds 0 and 5 differ (twin/parity/noise_probe.py --generated-only), so the noise is not reaching the cells. Likely mechanism: run_until(run_from_steady_state=True) arms Vector.play at stdinit, then SaveState.restore(0) replaces the event queue with the steady-state run's, whose noise play (0-6000 ms) had already finished, so nothing re-arms the new vectors. The twin is a twin of the code as run, so it does the same (Devin's choice, dec 11)."
+    reason: "Found at step (c)'s dec 11 interim look: NEURON seeds s and s + 5 (same steady state, different numpy seed) gave bit-identical spikes and LFP over 3.52 s, OL and CL. The noise vectors PyNN generated for seeds 0 and 5 differ (twin/parity/noise_probe.py --generated-only), so the noise is not reaching the cells. Likely mechanism: run_until(run_from_steady_state=True) arms Vector.play at stdinit, then SaveState.restore(0) replaces the event queue with the steady-state run's, whose noise play (0-6000 ms) had already finished, so nothing re-arms the new vectors. The twin is a twin of the code as run, so it does the same (the maintainers' choice, dec 11)."
     contradicts_paper:
       - item: fleming2020:sim.openloop_seeds
         how: "The paper says 'initial random seeds varied between each simulation'. In the code as run, a run from a saved steady state is fully determined by it: the run's own seed changes nothing, and only the seed of the steady-state run makes simulations differ."

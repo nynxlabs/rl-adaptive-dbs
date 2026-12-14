@@ -70,7 +70,7 @@ whose interval contains 0 but crosses delta is *inconclusive* (more seeds needed
 whose interval excludes 0 and crosses delta is a *fail*. float32 is judged by the same rules.
 Secondary metrics never decide the verdict.
 
-**Interim look** (added dec 11 2026, before any step (c) NEURON run had finished; Devin's choice).
+**Interim look** (added dec 11 2026, before any step (c) NEURON run had finished; the maintainers' choice).
 The NEURON runs go in two jobs: seeds 0-7 (16 runs), then seeds 8-15. Between them we look once,
 running the same test on seeds 0-7 of both simulators
 (`stats.py compare ... --interim-below 8`), and only to stop early on a clear failure: a primary
@@ -83,7 +83,7 @@ Seeds share steady states (5 for 16 seeds) because each NEURON steady state cost
 shared machine; by OFF the network has run 0.9 s past it, longer than the 0.1-0.4 s spike-train
 decorrelation we expect, and the twin-only check above tests the design.
 
-### Amendment (dec 11 2026, Devin's choice; written before any run under it)
+### Amendment (dec 11 2026, the maintainers' choice; written before any run under it)
 
 **What the design above got wrong.** The design assumed that seeding numpy with s gives each NEURON
 run its own post-steady-state noise. It doesn't. In the authors' code as run, the cortical and
@@ -106,7 +106,7 @@ made it a different model from the code as run.
 - **No interim look.** The dec 11 interim look is superseded: it was taken on duplicates. The
   verdict is computed once, on all 16 seeds.
 
-### Held-out set (dec 12 2026, Devin's choice; written before any of its runs started)
+### Held-out set (dec 12 2026, the maintainers' choice; written before any of its runs started)
 
 float32 failed step (c) on closed-loop A and P. We test a mixed-precision twin (float32 with some
 pieces in float64) for big sweeps instead. To judge it honestly, we keep a fresh NEURON test set
@@ -129,7 +129,7 @@ that nothing is tuned on.
     `--held-out-final <commit>`.
 - **Secondary, decides nothing.** The float64 twin is also compared on seeds 16-31, as a second look
   at float64's closed-loop lean (§ Results (c)).
-  - First written to run after the mixed-precision verdict. **Changed dec 13 2026** (Devin's choice,
+  - First written to run after the mixed-precision verdict. **Changed dec 13 2026** (the maintainers' choice,
     before the float64 twin had run on these seeds): it runs as soon as the GPU is free, before the
     mixed-precision work.
   - It is reported only: it changes no verdict and no setting.
@@ -238,6 +238,12 @@ Two things are worth noting:
     -2.5 %, t about -0.8), so float32's readout overshoot doesn't explain it.
   - A small shared bias can't be ruled out at n = 16. The held-out set (§ Held-out set) gives an
     independent second look, which decides nothing.
+- **Held-out second look (dec 14 2026, float64, seeds 16–31; reported only, decides nothing):**
+  all 25 metrics inside their bounds (`runs/verdict-c/heldout-f64-secondary.{txt,json}`).
+  - CL P leans +4.5 % (CI [-0.155, +0.292] vs 0.382), about half the lean on seeds 0–15.
+  - CL A leans +2.0 % (CI [-0.069, +0.118] vs 0.181).
+  - B_ctrl leans +1.1 %, opposite in sign to seeds 0–15.
+  - So the +8.6 % CL P lean on seeds 0–15 looks like chance, not a shared float64 bias.
 
 So the twin's closed-loop results are trusted in float64 only. The Table 2 rerun is in float64, as
 agreed beforehand (`studies/README.md` § Table 2 rerun plan): its float32 runs were set aside

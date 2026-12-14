@@ -50,7 +50,7 @@ mean over the 5 s. NEURON column: the plant side's calibration (`extras/fleming2
 `selftuning.py run --scenarios s2 --low 0.218 --seeds 8 --duration-s 64.3` (float32, 8 seeds, low
 drive 0.218 nA as Table 2 ran it, the selftuning branch's own controllers and scenario; first run as `selftuning_s2.py`, which `selftuning.py` replaced with
 bitwise the same traces), scored by `compare_table2.py --scenarios s2` against the NEURON Table 2 run's
-partial logs (seed 0, read-only, stopped by Devin's call at ~70 s) over the window both cover,
+partial logs (seed 0, read-only, stopped by the maintainers' call at ~70 s) over the window both cover,
 0-64.3 s. NEURON gives one value; the twin gives one per seed.
 
 | Controller | Measure | NEURON (seed 0) | Twin, 8 seeds: mean [min, max] |
@@ -89,7 +89,7 @@ chunk's `table.json`. `selftuning.py` refuses a code-stage checkout.
   default).
 - The scenario 2 low-drive study: 0.212 and 0.2195 nA on seeds 0-3, all four controllers.
 
-**Sealed** (Devin's rule, dec 11). The runs are stored, but nothing is scored until step (c)
+**Sealed** (the maintainers' rule, dec 11). The runs are stored, but nothing is scored until step (c)
 (PARITY.md) has its verdict: no MSE or power tables, and no comparison with the paper or the NEURON
 logs. The output folders carry a `SEALED` file. `selftuning.py summary` and `compare_table2.py`
 refuse a sealed folder unless `--unseal` is given a `stats.py compare --json` verdict that is a
@@ -104,7 +104,7 @@ never scored and are set aside in `runs/table2-f32-discarded-dec12`. The same pl
 float64. A 2-seed chunk took ~78 min in float32 and ~8 h in float64 (measured: 10 simulated s per
 ~2,140 s wall at 24 copies, 112 simulated ms/s). float64 gains throughput with batch size (PARITY.md
 § Speed), so after the first 2-seed chunk it runs seeds 2-9 and 10-15 as 8-seed chunks, and the
-scenario 2 low-drive study as one 4-seed chunk (Devin's pick, dec 12).
+scenario 2 low-drive study as one 4-seed chunk (the maintainers' pick, dec 12).
 
 **Scoring after unsealing.** Table 2's own scoring:
 - every 20 ms step of 130 s;

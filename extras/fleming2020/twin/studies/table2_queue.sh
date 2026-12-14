@@ -5,7 +5,7 @@
 #   scruff --bg --gpu --priority low --time-limit 160h -n fleming-table2-twin \
 #     bash twin/studies/table2_queue.sh <selftuning checkout> [f64|f32]
 # Chunks (first seed:count): float32 ran 2-seed chunks. float64 is slow at small batches (PARITY.md
-# § Speed), so after its first 2-seed chunk it runs 8-seed chunks (Devin's pick, dec 12 2026).
+# § Speed), so after its first 2-seed chunk it runs 8-seed chunks (the maintainers' pick, dec 12 2026).
 # Pauses: nothing reads the wall clock but the progress lines; `scruff timeout` stops while paused.
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
