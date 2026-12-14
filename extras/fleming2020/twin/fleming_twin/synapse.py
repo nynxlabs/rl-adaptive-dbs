@@ -56,12 +56,24 @@ def deliver(s, n, t_arr, weight, cdur_steps):
     ``weight`` (..., K) their NetCon weights. The pending end of pulse (due at step ``off``, time
     ``toff``) and the arrivals go in time order (an arrival at exactly the end's time first: it was
     queued earlier)."""
-    n = jnp.asarray(n, jnp.int32)
+    return apply(s, n, arrivals(t_arr, weight), cdur_steps)
+
+
+def arrivals(t_arr, weight):
+    """What ``apply`` needs of a step's arrivals, reduced over the K sources: (any arrived, first time,
+    its weight, last time), each (...)."""
     arrive = jnp.any(jnp.isfinite(t_arr), axis=-1)
     k1 = jnp.argmin(t_arr, axis=-1)  # ties: the lowest index (sources in ascending order)
     t_first = jnp.take_along_axis(t_arr, k1[..., None], axis=-1)[..., 0]
     w_first = jnp.take_along_axis(jnp.broadcast_to(weight, t_arr.shape), k1[..., None], axis=-1)[..., 0]
     t_last = jnp.max(jnp.where(jnp.isfinite(t_arr), t_arr, -jnp.inf), axis=-1)
+    return arrive, t_first, w_first, t_last
+
+
+def apply(s, n, arr, cdur_steps):
+    """``deliver`` given ``arrivals``: the pulse's state machine, elementwise."""
+    arrive, t_first, w_first, t_last = arr
+    n = jnp.asarray(n, jnp.int32)
     off_due = s["on"] & (s["off"] == n)
     ends = off_due & ~(arrive & (t_first <= s["toff"]))  # no spike came before the end: the pulse ends
     on = s["on"] & ~ends

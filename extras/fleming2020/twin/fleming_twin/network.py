@@ -56,6 +56,12 @@ SIGMA = 0.27             # S/m, the scripts' tissue conductivity
 STIM_ELECTRODE = np.array([0.0, 0.0, 250.0])
 REC_ELECTRODES = (np.array([0.0, -1500.0, 250.0]), np.array([0.0, 1500.0, 250.0]))
 LFP_EVERY = 50           # the scripts record every 0.5 ms
+# The arrivals' reductions over each target's sources (and the gathers that feed them, which XLA lays out
+# as transposes) are kept out of the fusions that step the cells and synapses: on a GPU, XLA otherwise
+# merges them into a few large fusions emitted as a transpose or reduction, which run the cells' float64
+# arithmetic on far fewer threads than a plain elementwise fusion (round-1 profile: 19% of a step at 256
+# copies). The barrier changes no arithmetic. FLEMING_TWIN_SPLIT=0 turns it off (for timing).
+SPLIT_ARRIVALS = os.environ.get("FLEMING_TWIN_SPLIT", "1") != "0"
 
 
 @dataclass
@@ -226,7 +232,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         str_t = jnp.take_along_axis(str_times, st["str_ptr"][:, None], axis=1)[:, 0]  # (N,) that spike's time
         str_ptr = st["str_ptr"] + str_fire.astype(jnp.int32)
         # 2. arrivals, then the synapses' events
-        syn = {}
+        syn, arr = {}, {}
         for key, s in st["syn"].items():
             if key not in by_target:
                 syn[key] = synapse.deliver(s, n, jnp.full((B, N, 1), jnp.inf), jnp.zeros((1,), dtype), cd)
@@ -243,7 +249,11 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
                     ta = hist_t[sl] + p["delay_ms"]
                 tarr.append(jnp.where(src[:, p["pre"]], ta, jnp.inf))  # (B, N_tgt, K)
             tarr = jnp.where(fan[key]["ok"][None], jnp.concatenate(tarr, axis=2), jnp.inf)
-            syn[key] = synapse.deliver(s, n, tarr, fan[key]["w"][None], cd)
+            arr[key] = synapse.arrivals(tarr, fan[key]["w"][None])
+        if SPLIT_ARRIVALS:
+            arr = jax.lax.optimization_barrier(arr)
+        for key, a in arr.items():
+            syn[key] = synapse.apply(st["syn"][key], n, a, cd)
         R = {k: s["R"] for k, s in syn.items()}
         zero = jnp.zeros((B, N), dtype)
         gA = lambda p: R.get((p, "A"), zero)
