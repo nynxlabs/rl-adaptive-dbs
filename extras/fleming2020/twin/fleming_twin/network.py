@@ -24,7 +24,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from . import cable, cells, synapse
+from . import cable, cells, precision, synapse
 
 N = 100
 DT = 0.01
@@ -149,19 +149,19 @@ def striatal_trains(upstream=UPSTREAM):
 def init_state(B, dtype=jnp.float64):
     """PyNN's initialisation as the authors' scripts get it: every mechanism's INITIAL at
     v = -65 mV (hoc's v_init; PyNN calls finitialize() without an argument), then PyNN's
-    initialiser sets each cell's soma to -68 mV (the cortical axon stays at -65 mV)."""
-    v65 = jnp.full((B, N), -65.0, dtype)
-    v68 = jnp.full((B, N), -68.0, dtype)
-    ctx = cable.init(-65.0, -65.0, B * N, dtype)
+    initialiser sets each cell's soma to -68 mV (the cortical axon stays at -65 mV).
+    ``dtype``: a dtype, or a per-piece precision (``precision.parse``): each piece's state in its own."""
+    prec = precision.as_precision(dtype)
+    ctx = cable.init(-65.0, -65.0, B * N, prec["cable"])
     ctx["v"] = ctx["v"].at[cable.GEOM.soma].set(-68.0)
     st = dict(ctx=ctx)
     for pop, f in (("int", cells.interneuron_init), ("stn", cells.stn_init), ("gpe", cells.gp_init), ("gpi", cells.gp_init),
                    ("thal", cells.thalamic_init)):
-        s = f(v65)
-        s["v"] = v68
+        s = f(jnp.full((B, N), -65.0, prec[pop]))
+        s["v"] = jnp.full((B, N), -68.0, prec[pop])
         st[pop] = s
-    st["syn"] = {(p, r): synapse.init((B, N), dtype) for p in ("ctx", "int", "stn", "gpe", "gpi", "thal") for r in ("A", "G")
-                 if not (p == "thal" and r == "A")}
+    st["syn"] = {(p, r): synapse.init((B, N), prec["syn"]) for p in ("ctx", "int", "stn", "gpe", "gpi", "thal")
+                 for r in ("A", "G") if not (p == "thal" and r == "A")}
     st["flag"] = {k: jnp.zeros((B, N), bool) for k in THRESHOLD}
     st["hist"] = {k: jnp.zeros((H, B, N), bool) for k in SOURCES}
     st["hist_t"] = jnp.zeros((H,), jnp.float64)  # each slot's spike event time (NEURON's t + 1e-10)
@@ -188,11 +188,16 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
     """step(state, x) -> (state, y). ``x`` per step: ``ctx_noise``/``int_noise`` (B, N) nA,
     ``syn_noise`` (3, B, N) nA (cortex, interneurons, thalamus; zero outside 50-250 ms),
     ``is_mid`` (B,) mA at t_n + dt/2 on the collaterals (cathodic < 0), ``gpe_dbs`` (B, N) nA,
-    ``ctx_bias`` (B,) nA. ``cable_step``: the cortical cable's step (default ``cable.step`` with
-    ``solve``; ``kernels.cable_step`` on a GPU)."""
+    ``ctx_bias`` (B,) nA, all in the ``input`` piece's dtype. ``cable_step``: the cortical cable's step
+    (default ``cable.step`` with ``solve``; ``kernels.cable_step`` on a GPU).
+
+    ``dtype``: a dtype, or a per-piece precision (``precision.parse``). A value read by another piece is
+    cast to the reader's dtype where it's read (a no-op when they agree, as everywhere in a uniform spec)."""
     solve = solve or cable.thomas
     cable_step = cable_step or (lambda *a: cable.step(*a, solve=solve))
-    f = lambda a: jnp.asarray(a, dtype)
+    prec = precision.as_precision(dtype)
+    d_cab, d_syn, d_lfp = prec["cable"], prec["syn"], prec["lfp"]
+    f = lambda a: jnp.asarray(a, d_syn)
     proj = topo.proj
     by_target = {}
     for name, p in proj.items():
@@ -201,8 +206,8 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
     fan = {k: dict(w=f(np.concatenate([proj[nm]["w"] for nm in v], axis=1)),
                    ok=jnp.asarray(np.concatenate([proj[nm]["ok"] for nm in v], axis=1))) for k, v in by_target.items()}
     str_times = jnp.asarray(topo.str_times)
-    lfp_w = f(topo.lfp_w)
-    rx = f(topo.rx.T)  # (11, N)
+    lfp_w = jnp.asarray(topo.lfp_w, d_lfp)
+    rx = jnp.asarray(topo.rx.T, d_cab)  # (11, N)
     str_steps = jnp.asarray(topo.str_steps)
     str_D = topo.proj["str_gpe"]["D"]
     cd = int(round(synapse.CDUR_MS / DT))
@@ -235,7 +240,7 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         syn, arr = {}, {}
         for key, s in st["syn"].items():
             if key not in by_target:
-                syn[key] = synapse.deliver(s, n, jnp.full((B, N, 1), jnp.inf), jnp.zeros((1,), dtype), cd)
+                syn[key] = synapse.deliver(s, n, jnp.full((B, N, 1), jnp.inf), jnp.zeros((1,), d_syn), cd)
                 continue
             tarr = []
             for name in by_target[key]:
@@ -255,24 +260,26 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         for key, a in arr.items():
             syn[key] = synapse.apply(st["syn"][key], n, a, cd)
         R = {k: s["R"] for k, s in syn.items()}
-        zero = jnp.zeros((B, N), dtype)
-        gA = lambda p: R.get((p, "A"), zero)
-        gG = lambda p: R.get((p, "G"), zero)
+        zero = jnp.zeros((B, N), d_syn)
+        gA = lambda p, d: R.get((p, "A"), zero).astype(d)  # read by a piece in dtype d
+        gG = lambda p, d: R.get((p, "G"), zero).astype(d)
         # 3. currents and the implicit step
         new = {}
         sn = x["syn_noise"]
-        i_ctx = x["ctx_bias"][:, None] + x["ctx_noise"] + sn[0]
-        ve = x["is_mid"][None, :, None] * rx[:, None, :] * 1e6  # (11, B, N) mV
-        new["ctx"] = cable_step(ctx, i_ctx.reshape(-1), gA("ctx").reshape(-1), gG("ctx").reshape(-1),
+        i_ctx = x["ctx_bias"].astype(d_cab)[:, None] + x["ctx_noise"].astype(d_cab) + sn[0].astype(d_cab)
+        ve = x["is_mid"].astype(d_cab)[None, :, None] * rx[:, None, :] * 1e6  # (11, B, N) mV
+        new["ctx"] = cable_step(ctx, i_ctx.reshape(-1), gA("ctx", d_cab).reshape(-1), gG("ctx", d_cab).reshape(-1),
                                 ve.reshape(ve.shape[0], -1), DT)
-        inj = {"int": BIAS_NA["int"] + x["int_noise"] + sn[1], "stn": jnp.full((B, N), BIAS_NA["stn"], dtype),
-               "gpe": BIAS_NA["gpe"] + x["gpe_dbs"], "gpi": jnp.full((B, N), BIAS_NA["gpi"], dtype),
-               "thal": BIAS_NA["thal"] + sn[2]}
+        d = {pop: prec[pop] for pop in ("int", "stn", "gpe", "gpi", "thal")}
+        inj = {"int": BIAS_NA["int"] + x["int_noise"].astype(d["int"]) + sn[1].astype(d["int"]),
+               "stn": jnp.full((B, N), BIAS_NA["stn"], d["stn"]),
+               "gpe": BIAS_NA["gpe"] + x["gpe_dbs"].astype(d["gpe"]), "gpi": jnp.full((B, N), BIAS_NA["gpi"], d["gpi"]),
+               "thal": BIAS_NA["thal"] + sn[2].astype(d["thal"])}
         for pop in ("int", "stn", "gpe", "gpi", "thal"):
-            new[pop] = stepf[pop](st[pop], inj[pop], gA(pop), gG(pop), DT)
+            new[pop] = stepf[pop](st[pop], inj[pop], gA(pop, d[pop]), gG(pop, d[pop]), DT)
         # the LFP: STN synaptic currents as NEURON assigns them in this step (R(t_n), v_n)
-        v_stn = st["stn"]["v"]
-        i_syn = gA("stn") * (v_stn - cells.E_AMPA) + gG("stn") * (v_stn - cells.E_GABAA)
+        v_stn = st["stn"]["v"].astype(d_lfp)
+        i_syn = gA("stn", d_lfp) * (v_stn - cells.E_AMPA) + gG("stn", d_lfp) * (v_stn - cells.E_GABAA)
         # summed cell by cell in a fixed order, not as a dot: a dot's summation order depends on the batch
         # size (XLA picks another kernel per shape), and a copy's LFP, which a closed loop feeds back into its
         # stimulation, must not depend on how many copies share its batch (parity/batch_identity.py)

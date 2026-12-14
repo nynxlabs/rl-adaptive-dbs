@@ -26,7 +26,7 @@ import jax
 import jax.numpy as jnp
 from scipy import signal
 
-from . import dbs, network
+from . import dbs, network, precision
 
 N = network.N
 DT = network.DT
@@ -169,26 +169,30 @@ class Twin:
     ``noise_until_ms``: the cortical and interneuron membrane noise stops there (None: never). A run
     continued from a steady state gets none (``copies``), as in the authors' code as run: after
     ``run_from_steady_state`` restores the saved state, the noise generated for the new run is never
-    played (ledger port.no_membrane_noise_after_restore)."""
+    played (ledger port.no_membrane_noise_after_restore).
+
+    ``dtype``: a dtype, or a per-piece precision (``precision.parse``, e.g. ``"f32+lfp64"``), in ``prec``.
+    ``dtype`` is then the ``input`` piece's: the noise, bias and DBS waveform the copies are given."""
 
     def __init__(self, keys, dtype=jnp.float64, state=None, topo=None, kernel="auto", bias_nA=None,
                  noise_until_ms=None):
         self.keys = jnp.asarray(keys)
         self.B = B = int(self.keys.shape[0])
-        self.dtype = dtype
+        self.prec = precision.as_precision(dtype)
+        self.dtype = self.prec["input"]
         self.topo = topo or network.load()
         if kernel == "auto":
             kernel = "pallas" if jax.default_backend() == "gpu" else "xla"
         self.kernel = kernel
-        st = state if state is not None else network.init_state(B, dtype)
+        st = state if state is not None else network.init_state(B, self.prec)
         self.state = jax.tree.map(lambda a: jnp.array(a, copy=True), st)  # own buffers: chunks donate them
-        self.bias = jnp.asarray(np.full(B, network.BIAS_NA["ctx"]) if bias_nA is None else np.asarray(bias_nA, float), dtype)
+        self.bias = jnp.asarray(np.full(B, network.BIAS_NA["ctx"]) if bias_nA is None else np.asarray(bias_nA, float), self.dtype)
         self.noise_until_ms = noise_until_ms
         cs = None
         if kernel == "pallas":
             from . import kernels
             cs = kernels.cable_step
-        self._step = network.make_step(self.topo, B, dtype, cable_step=cs)
+        self._step = network.make_step(self.topo, B, self.prec, cable_step=cs)
         self._chunks = {}
         self.n = int(self.state["n"])
         self.lfp = {}       # sample j (t = 0.5 j ms) -> (B,) LFP in mV
@@ -259,7 +263,7 @@ def copies(twin: Twin, idx, keys) -> Twin:
     Like a NEURON run from a saved steady state, the copies get no membrane noise from here on."""
     st = take_copies(twin.state, idx, twin.B)
     bias = np.asarray(twin.bias)[np.asarray(idx)]
-    return Twin(keys, twin.dtype, st, twin.topo, twin.kernel, bias, noise_until_ms=twin.n * DT)
+    return Twin(keys, twin.prec, st, twin.topo, twin.kernel, bias, noise_until_ms=twin.n * DT)
 
 
 # -- the script's controller loop ------------------------------------------------------------------
