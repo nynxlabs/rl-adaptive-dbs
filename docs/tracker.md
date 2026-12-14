@@ -90,3 +90,35 @@ adopted reading, Scenario 3 essentially never tracks the setpoint within 5 s. Th
 28/29 on seed 0 was a lucky draw for Scenario 3: across seeds it passes every gate on about half of
 them, and `tracks_setpoint` sits on its threshold. Report both readings as pass rates, not as one
 seed's count.
+
+### Join 2026 Scenario 3: every reading across seeds
+
+Each reading changes one ambiguity from `paper_only` (the `alt_*` configs in `join-s3`; the stage
+note lists them). All are labelled sensitivities, never adopted, scored on seeds 1000-1199 (burned,
+as above). Cells are passes out of 200 seeds with Wilson 95% intervals; `open_beta`,
+`low_setpoint_drives_u_up` and `finite` pass on every seed under every reading, so they're left out.
+
+| Reading | All 10 gates | `suppressed` | `tracks_setpoint` | `activity_kept` | `gamma_kept` | `selective` | `low_setpoint_unattainable` | `u_not_growing` | beta ratio, tracking error (medians) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `adopted` | 1 [0-3%] | 11 [3-10%] | 1 [0-3%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 197 [96-99%] | 0.33, 0.215 |
+| `alt_estimator_algebraic` | 89 [38-51%] | 159 [73-85%] | 89 [38-51%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 0.22, 0.105 |
+| `alt_u2_printed` | 0 [0-2%] | 0 [0-2%] | 81 [34-47%] | 200 [98-100%] | 200 [98-100%] | 199 [97-100%] | 200 [98-100%] | 138 [62-75%] | 0.95, 0.126 |
+| `alt_estimator_difference` | 0 [0-2%] | 200 [98-100%] | 200 [98-100%] | 0 [0-2%] | 0 [0-2%] | 19 [6-14%] | 0 [0-2%] | 148 [68-80%] | 0.13, 0.021 |
+| `alt_time_ms` | 2 [0-4%] | 15 [5-12%] | 2 [0-4%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 197 [96-99%] | 0.32, 0.212 |
+| `alt_gain_center` | 1 [0-3%] | 11 [3-10%] | 1 [0-3%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 197 [96-99%] | 0.33, 0.215 |
+| `alt_gain_none` | 1 [0-3%] | 11 [3-10%] | 1 [0-3%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 197 [96-99%] | 0.33, 0.215 |
+| `alt_fir_1001` | 0 [0-2%] | 21 [7-16%] | 0 [0-2%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 196 [95-99%] | 0.32, 0.210 |
+| `alt_fir_4001` | 2 [0-4%] | 20 [7-15%] | 2 [0-4%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 194 [94-99%] | 0.32, 0.212 |
+| `alt_delay_hold` | 1 [0-3%] | 16 [5-13%] | 1 [0-3%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 199 [97-100%] | 0.33, 0.215 |
+| `alt_history_fixed_point` | 1 [0-3%] | 11 [3-10%] | 1 [0-3%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 200 [98-100%] | 197 [96-99%] | 0.33, 0.214 |
+
+- Only the 800 ms window (`alt_estimator_algebraic`) lifts Scenario 3 off the floor. Every other
+  reading of the filter, solver, history or time unit stays at the adopted 0-2 of 200: those
+  ambiguities don't decide this panel.
+- `alt_gain_center` gives the same runs as `adopted` to the last bit: for this filter the band peak
+  is the band centre (21.5 Hz is on the peak search's grid), so the two factors coincide.
+- `alt_estimator_difference` (the one-sample estimate) tracks y* = 5 and cuts beta on every seed,
+  but by silencing the STN: activity and the 50 Hz gamma are lost on every seed, and even the
+  y* = 0.1 setpoint becomes reachable, against the paper's claim.
+- `alt_u2_printed` (Eq. 8b's `+ b2 u2`) never suppresses beta (median ratio 0.95), consistent with
+  the striatal-sign question already open with the authors.
