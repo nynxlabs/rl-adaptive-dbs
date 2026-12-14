@@ -273,7 +273,13 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
         # the LFP: STN synaptic currents as NEURON assigns them in this step (R(t_n), v_n)
         v_stn = st["stn"]["v"]
         i_syn = gA("stn") * (v_stn - cells.E_AMPA) + gG("stn") * (v_stn - cells.E_GABAA)
-        lfp = i_syn @ lfp_w
+        # summed cell by cell in a fixed order, not as a dot: a dot's summation order depends on the batch
+        # size (XLA picks another kernel per shape), and a copy's LFP, which a closed loop feeds back into its
+        # stimulation, must not depend on how many copies share its batch (parity/batch_identity.py)
+        w_i = i_syn * lfp_w
+        lfp = w_i[:, 0]
+        for k in range(1, N):
+            lfp = lfp + w_i[:, k]
         # 4. synapses at t_{n+1}
         t1 = synapse.advance_time(t_n, DT)
         syn = {k: synapse.release(s, t1, kins[k[1]]) for k, s in syn.items()}

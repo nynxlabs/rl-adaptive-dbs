@@ -176,3 +176,23 @@ def test_copies_from_a_steady_state_get_no_membrane_noise():
     a, b = tw.lfp_series(min(tw.lfp), max(tw.lfp) + 1), on.lfp_series(min(on.lfp), max(on.lfp) + 1)
     assert np.array_equal(a[0], a[1])
     assert not np.array_equal(b[0], b[1])
+
+
+@needs_upstream
+def test_a_copy_runs_the_same_alone_and_in_a_batch():
+    """parity/batch_identity.py at toy length: one seed alone and at two positions in 3 copies, through a
+    steady state, copies, DBS off and a closed loop, bit for bit (the LFP summed as a dot was not)."""
+    import importlib.util
+    import types
+    spec = importlib.util.spec_from_file_location("batch_identity", os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "parity", "batch_identity.py"))
+    bi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bi)
+    a = types.SimpleNamespace(seed=7, ss_ms=6.0, off_ms=2.0, loop_ms=4.0, seg_ms=2.0)
+    ref, _ = bi.run_size(1, a, jnp.float64, "xla")
+    assert np.abs(ref[0]["lfp"]).max() > 0 and len(set(ref[0]["amps"].tolist())) > 1  # the LFP drives the loop
+    recs, meta = bi.run_size(3, a, jnp.float64, "xla")
+    assert meta["positions"] == [0, 2]
+    for rec in recs.values():
+        c = bi.compare(rec, ref[0], meta["ss_steps"])
+        assert c["identical"], c
