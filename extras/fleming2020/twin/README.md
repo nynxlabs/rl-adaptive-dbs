@@ -58,7 +58,12 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   RTX 3070, whose float64 rate is 1/64 of its float32 rate. float32 keeps spike counts and the
   seed statistics but not NEURON's exact trajectory (PARITY.md).
 - **Kernels:** on a GPU the cortical cable runs as one Pallas (Triton) kernel per step
-  (`kernels.py`); elsewhere as plain JAX (`cable.step`). They agree to rounding in float64 (`tests/test_twin.py` checks 1e-9 mV).
+  (`kernels.py`), updating the state in place; elsewhere as plain JAX (`cable.step`). They agree to
+  rounding in float64 (`tests/test_twin.py` checks 1e-9 mV, off a GPU with the kernel in Pallas'
+  interpret mode). The kernel skips gates that feed no current (the soma row's Foust gates, the K
+  gates on the myelin, where NEURON has no K channels), which keep their values; `kernels.LIVE`
+  lists the rows it integrates. `parity/speed_gate.sh` re-runs step (b), compares against an
+  earlier build and times the step, as one GPU job.
 
 ## Environment
 
