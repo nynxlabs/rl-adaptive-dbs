@@ -7,8 +7,9 @@ which on a GPU become hundreds of tiny kernel launches per step. Here one kernel
 part of a step for a block of lanes: the Foust currents, the forward sweep, the backward sweep and
 the gate updates, row by row. The soma row's Pospischil current and gates (one row) stay in XLA.
 
-The arithmetic is the same as ``cable.step`` (same tables, same formulas), so float64 results agree
-with it to rounding; ``tests/test_twin.py`` (Pallas vs XLA; off a GPU in interpret mode) checks that.
+The arithmetic is the same as ``cable.step`` (same tables, same formulas) except that each sweep divides
+once per row (float64 divisions are the dearest ops on a consumer GPU), so float64 results agree with it
+to rounding; ``tests/test_twin.py`` (Pallas vs XLA; off a GPU in interpret mode) checks that.
 The one difference: gates that feed no current (the soma row's Foust gates, the myelin's K gates)
 aren't integrated here and keep their values (``LIVE``).
 """
@@ -203,8 +204,18 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
     def row_b(i):
         return dp_ref[i, :], cp_ref[i, :], v_ref[i, :]
 
-    cn = lambda y, yinf, tau: y + (-jnp.expm1(-dt / tau)) * (yinf - y)
+    cn = lambda y, yinf, r: y + (-jnp.expm1(r)) * (yinf - y)  # r = -dt / tau
     ck = lambda y, yinf, fac: y + fac * (yinf - y)  # constant tau: the factor is a constant
+
+    def rates(*taus):
+        """-dt / tau for each tau with one division for the row: a = -dt / (t1 t2 ..), then -dt / t_i is a times
+        the other taus. Each picks up a few roundings (~1e-16 relative) and the row saves one float64 division
+        per gate after the first."""
+        if len(taus) == 1:
+            return (-dt / taus[0],)
+        prod = functools.reduce(lambda p, t: p * t, taus)
+        a = -dt / prod
+        return tuple(a * functools.reduce(lambda p, t: p * t, taus[:j] + taus[j + 1:]) for j in range(len(taus)))
 
     # The backward sweep loads the next row's dp, cp, v while it works on this one. Writing the state
     # in place is safe: row i's inputs were all read before row i is written.
@@ -217,11 +228,12 @@ def _kernel(dt, FAC_KD_M, FAC_KD_H, v_ref, m_ref, h_ref, n_ref, mk_ref, hk_ref, 
         if kind != SOMA:
             f = lookup(vn)
             m, h = gt[:2]
-            mo[i, :] = cn(m, f(K_MINF), f(K_TAUM))
-            ho[i, :] = cn(h, f(K_HINF), f(K_TAUH))
+            r = rates(*(f(k) for k in ((K_TAUM, K_TAUH, K_TAUN) if kind == FULL else (K_TAUM, K_TAUH))))
+            mo[i, :] = cn(m, f(K_MINF), r[0])
+            ho[i, :] = cn(h, f(K_HINF), r[1])
             if kind == FULL:
                 n, mk, hk = gt[2:]
-                no[i, :] = cn(n, f(K_NINF), f(K_TAUN))
+                no[i, :] = cn(n, f(K_NINF), r[2])
                 mko[i, :] = ck(mk, f(K_MKINF), FAC_KD_M)
                 hko[i, :] = ck(hk, f(K_HKINF), FAC_KD_H)
         return x, nxt
