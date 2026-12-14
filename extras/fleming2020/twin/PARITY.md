@@ -437,3 +437,27 @@ Specs within 5 % of each other in speed count as tied, and a tie goes to the spe
 float64. The rule is applied once, to this job's results: no spec is added, rerun or tuned after they
 are read. If no spec qualifies, nothing is frozen and float64 stays the only trusted mode. The frozen
 spec and its commit then go to the held-out judgment (§ Held-out set).
+
+**Bisection result and freeze (dec 14 2026; `runs/mixed/summary.txt`, job at a0da6ce).** Against the
+float64 twin on seeds 0-15 (diff, 90 % CI; B_ctrl in % of the reference):
+
+| Spec | CL A | CL P | CL B_ctrl | OL B_ctrl | x f64 |
+|---|---|---|---|---|---|
+| `f32` | +0.029 | +0.066 | +5.2 % [+0.6, +9.8] | +1.9 % | 5.26 |
+| `f32+lfp64` | +0.007 | +0.019 | +2.9 % [-2.1, +7.9] | +1.9 % | 5.25 |
+| `f32+syn64` | -0.062 | -0.138 | +6.3 % [+0.2, +12.4] | -4.1 % | 5.10 |
+| `f32+cells64` | +0.002 | -0.010 | +4.1 % [-1.4, +9.6] | +0.2 % | 3.60 |
+| `f32+cable64` | -0.007 | -0.012 | +4.9 % [+0.1, +9.6] | +1.2 % | 1.04 |
+| everything but the cable | +0.014 | +0.039 | +7.2 % [+1.7, +12.6] | +0.1 % | 2.80 |
+| `f32+cells64+lfp64` | -0.065 | -0.168 | +0.5 % [-5.4, +6.5] | +0.2 % | 3.30 |
+| `f64` (noise floor) | +0.005 | +0.003 | +1.7 % [-3.7, +7.0] | +2.8 % | 1.00 |
+
+Every spec passes step (c)'s test against the float64 twin. Under the freeze rule, `f32`, `f32+syn64`,
+`f32+cable64` and everything-but-the-cable lean on CL B_ctrl; `f32+lfp64`, `f32+cells64` and
+`f32+cells64+lfp64` qualify; the fastest is **`f32+lfp64`** (3,073 sim ms/s at 256 copies, 5.25x float64,
+no tie within 5 %). Frozen: spec `f32+lfp64` at commit a0da6ce. It goes to the held-out judgment on seeds
+16-31 next (`stats.py compare --held-out-final a0da6ce`).
+
+The ranking itself is a 16-seed look and partly noise (the float64-vs-float64 row leans +1.7 % on CL
+B_ctrl). What it suggests, not shows: float32's readout lean starts in the LFP sum, the one piece whose
+promotion both removes most of the lean and costs nothing.
