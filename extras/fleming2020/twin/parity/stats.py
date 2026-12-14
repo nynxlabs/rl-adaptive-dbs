@@ -248,18 +248,22 @@ def judge(tw, ref, label, js=None, extra=None):
 HELD_OUT = "HELD-OUT"  # marks a NEURON set kept for one final judgment (PARITY.md § Held-out set)
 
 
-def compare(twin_dir, neuron_dir, group="c", js=None, held_out_final=None):
+def compare(twin_dir, neuron_dir, group="c", js=None, held_out_final=None, held_out_secondary=False):
     marker = os.path.join(neuron_dir, HELD_OUT)
-    if os.path.exists(marker) and not held_out_final:
+    if held_out_final and held_out_secondary:
+        raise SystemExit("--held-out-final and --held-out-secondary exclude each other")
+    if os.path.exists(marker) and not (held_out_final or held_out_secondary):
         raise SystemExit("refusing: %s is a held-out set (%s). It is judged once, on a frozen twin: pass "
-                         "--held-out-final <commit of the frozen twin> (PARITY.md § Held-out set)" % (neuron_dir, marker))
+                         "--held-out-final <commit of the frozen twin>, or --held-out-secondary for the "
+                         "float64 look that decides nothing (PARITY.md § Held-out set)" % (neuron_dir, marker))
+    role = "final" if held_out_final else ("secondary, decides nothing" if held_out_secondary else None)
     tw, ref = twin_sets(twin_dir, group), neuron_sets(neuron_dir)
     n = min(len(tw["CL"]), len(ref["CL"]), len(tw["OL"]), len(ref["OL"]))
     label = "%s (%s) vs NEURON, %d seeds" % (group, os.path.basename(twin_dir.rstrip("/")), n)
     twin_meta = json.loads(str(np.load(os.path.join(twin_dir, "twin.npz"))["meta"]))
     return judge(tw, ref, label, js, extra=dict(kind="twin_vs_neuron", twin_dtype=twin_meta["dtype"],
                                                  nseeds=n, twin_design=twin_meta.get("design"),
-                                                 held_out_final=held_out_final))
+                                                 held_out_final=held_out_final, held_out_role=role))
 
 
 def main():
@@ -276,6 +280,8 @@ def main():
     c.add_argument("--group", default="c")
     c.add_argument("--json")
     c.add_argument("--held-out-final", metavar="COMMIT", help="the one judgment on a held-out NEURON set")
+    c.add_argument("--held-out-secondary", action="store_true",
+                   help="the float64 look at a held-out set, reported only (PARITY.md § Held-out set)")
     r = sub.add_parser("compare-twin", help="one twin set against another (float32 vs float64)")
     r.add_argument("--twin", required=True)
     r.add_argument("--group", default="c")
@@ -286,7 +292,7 @@ def main():
     if a.cmd == "twin":
         run_twin(a.out, a.dtype, a.seeds, a.seed_start)
     elif a.cmd == "compare":
-        compare(a.twin, a.neuron, a.group, a.json, a.held_out_final)
+        compare(a.twin, a.neuron, a.group, a.json, a.held_out_final, a.held_out_secondary)
     else:
         judge(twin_sets(a.twin, a.group), twin_sets(a.ref, a.ref_group), "%s %s vs %s %s" % (
             os.path.basename(a.twin.rstrip("/")), a.group, os.path.basename(a.ref.rstrip("/")), a.ref_group), a.json)

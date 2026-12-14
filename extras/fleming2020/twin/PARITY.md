@@ -127,9 +127,16 @@ that nothing is tuned on.
   - A pass makes it the fast mode for big sweeps. A fail or inconclusive keeps float64.
   - `stats.py compare` refuses a NEURON folder holding a `HELD-OUT` file unless it is given
     `--held-out-final <commit>`.
-- **Secondary, decides nothing.** The float64 twin may also be judged on seeds 16-31, but only
-  after the mixed-precision verdict. It is a second look at float64's closed-loop lean (§ Results
-  (c)).
+- **Secondary, decides nothing.** The float64 twin is also compared on seeds 16-31, as a second look
+  at float64's closed-loop lean (§ Results (c)).
+  - First written to run after the mixed-precision verdict. **Changed dec 13 2026** (Devin's choice,
+    before the float64 twin had run on these seeds): it runs as soon as the GPU is free, before the
+    mixed-precision work.
+  - It is reported only: it changes no verdict and no setting.
+  - What it could leak: knowing how float64 fares on 16-31 could sway mixed-precision choices. The
+    guard is that the mixed-precision search is scored only by agreement with the float64 twin on
+    seeds 0-15, never against NEURON.
+  - `stats.py compare --held-out-secondary` is its command; the json records it as secondary.
 
 ## Results
 
