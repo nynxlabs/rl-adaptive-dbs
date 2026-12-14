@@ -106,14 +106,18 @@ def make_chunk(step, B, L, dtype, synnoise, gpe_rank):
         cn = _ms_noise(keys, TAG_CTX, m0, M, dtype) * on
         inn = _ms_noise(keys, TAG_INT, m0, M, dtype) * on
         col = -unit[:, None] * A[:, sel].T  # (L+1, B) mA, cathodic
-        ent = (rank[None, None, :] < NE[:, sel].T[:, :, None]) * unit[:, None, None] * 100.0  # (L+1, B, N) nA
+        ne = NE[:, sel].T  # (L+1, B) GPe neurons entrained
+
+        def ent(i):  # (B, N) nA at sample i. Built per step: the whole chunk's (L+1, B, N) array was 410 MB at
+            # 256 float64 copies, half the peak memory. The same ops in the same order (the values are 0 or 100)
+            return (rank[None, :] < ne[i][:, None]) * unit[i] * 100.0
 
         def body(s, i):
             n = n0 + i
             mi = n // 100 - m0
             x = dict(ctx_noise=cn[:, mi], int_noise=inn[:, mi],
                      syn_noise=_syn_noise(keys, n, dtype) if synnoise else jnp.zeros((3, B, N), dtype),
-                     is_mid=0.5 * (col[i] + col[i + 1]), gpe_dbs=0.5 * (ent[i] + ent[i + 1]), ctx_bias=bias)
+                     is_mid=0.5 * (col[i] + col[i + 1]), gpe_dbs=0.5 * (ent(i) + ent(i + 1)), ctx_bias=bias)
             s, y = step(s, x)
             cnt = jnp.stack([jnp.sum(y["spk"][p], axis=1, dtype=jnp.int32) for p in POPS], axis=1)  # (B, 6)
             return s, (y["lfp"], cnt)
