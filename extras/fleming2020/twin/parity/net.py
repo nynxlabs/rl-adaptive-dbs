@@ -3,10 +3,13 @@
 """Parity step (b): the whole network vs NEURON from the same state with the same noise.
 
     twin/.venv/bin/python twin/parity/net.py <neuron net.npz> [--floor other.npz ...] [--cpu] [--json out]
+        [--save traces.npz] [--tstop ms]
 
 Replays a ``neuron_net.py net`` run in the twin (float64, or float32 with ``--f32``): NEURON's initial state, its SynNoise
 draws and NoisyCurrentSource amplitudes, the authors' connections. Reports the divergence time
-(first unmatched spike) against NEURON, and between NEURON runs (the chaos floor).
+(first unmatched spike) against NEURON, and between NEURON runs (the chaos floor). ``--save`` keeps the
+twin's own probe voltages, LFP and spikes, so two twin builds can be compared (``parity/twin_diff.py``);
+``--tstop`` cuts the run short (a smoke test; the gate is the dump's full length).
 """
 from __future__ import annotations
 
@@ -140,6 +143,8 @@ def main():
     ap.add_argument("--pallas", action="store_true", help="the GPU cable kernel (float64 matches the XLA step to rounding)")
     ap.add_argument("--f32", action="store_true", help="run the twin in float32")
     ap.add_argument("--json", default="")
+    ap.add_argument("--save", default="", help="npz of the twin's probe voltages, LFP and spikes")
+    ap.add_argument("--tstop", type=float, default=None, help="ms (default: the NEURON run's)")
     a = ap.parse_args()
     z = np.load(a.neuron)
     meta = json.loads(str(z["meta"]))
@@ -148,7 +153,11 @@ def main():
     d0 = state_from_dump(z)
     init_diff = max(float(np.max(np.abs(np.asarray(tw0[p][f]) - np.asarray(d0[p][f]))))
                     for p in ("ctx", "int", "stn", "gpe", "gpi", "thal") for f in d0[p])
-    y, nsteps = run_twin(z)
+    y, nsteps = run_twin(z, a.tstop)
+    if a.save:
+        sp = {"spk_%s" % k: np.stack(np.nonzero(v[:, 0]), axis=1).astype(np.int32) for k, v in y["spk"].items()}
+        np.savez_compressed(a.save, lfp=y["lfp"][:, 0], kernel=KERNEL, dtype=str(np.dtype(DTYPE)),
+                            **{"v_" + k: v[:, 0] for k, v in y["v"].items()}, **sp)
     tn, nn = spikes_twin(y), spikes_neuron(z)
     tmax = nsteps * DT
     res = {"tstop_ms": tmax, "init_max_abs_diff": init_diff if meta["perturb_mv"] == 0 else None}
