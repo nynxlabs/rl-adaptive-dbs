@@ -137,7 +137,10 @@ def run(a):
     del ss
     B = tw.B
     scs = [fs.SCENARIOS[sid] for sid, *_ in labels]
-    ctrls = [fs.make_controller(c, fs.SCENARIOS[sid], {"to_uV": 1000.0}) for sid, _, c, _ in labels]
+    cfg = {"to_uV": 1000.0}
+    if a.mu_max_ma is not None:  # paper-only reading 2: bound the delivered current (the 3 mA clip below), not mu
+        cfg["amplitude_range_mA"] = [0.0, a.mu_max_ma]
+    ctrls = [fs.make_controller(c, fs.SCENARIOS[sid], cfg) for sid, _, c, _ in labels]
     for c in ctrls:
         c.reset(0)
 
@@ -173,7 +176,7 @@ def run(a):
     import subprocess
     head = subprocess.run(["git", "-C", a.root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     meta = dict(dtype=a.dtype, seeds=seeds, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root),
-                root_commit=head, labels=len(labels))
+                root_commit=head, labels=len(labels), mu_max_mA=a.mu_max_ma, reading=a.reading)
     with open(os.path.join(out, "table.tmp.json"), "w") as fh:  # last: table.json marks the chunk done
         json.dump(meta, fh, indent=1)
     os.replace(os.path.join(out, "table.tmp.json"), os.path.join(out, "table.json"))
@@ -249,6 +252,10 @@ def main():
     r.add_argument("--dtype", default="f32", choices=["f32", "f64"])
     r.add_argument("--duration-s", type=float, default=130.0)
     r.add_argument("--sealed", action="store_true", help="mark DIR sealed: no scoring until step (c) passes")
+    r.add_argument("--mu-max-mA", dest="mu_max_ma", type=float,
+                   help="the controllers' bound on mu (default: the scenario module's, 3 mA). The delivered current "
+                        "stays clipped at 3 mA, so a larger value bounds the current instead of mu (reading 2)")
+    r.add_argument("--reading", default="first-pass", help="label stored in the chunk's table.json")
     s = sub.add_parser("summary")
     s.add_argument("--root", required=True)
     s.add_argument("--out", required=True)
