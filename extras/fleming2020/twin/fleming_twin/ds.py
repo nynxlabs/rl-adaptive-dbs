@@ -45,6 +45,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import jax
 import jax.numpy as jnp
 from jax import lax
 
@@ -95,7 +96,7 @@ class Ops:
         regs = ", ".join("$%d" % k for k in range(len(xs) + 1))
         [r] = pl_triton.elementwise_inline_asm("%s.rn.f32 %s;" % (ins, regs), args=args,
                                                constraints=",".join(["=f"] + ["f"] * len(xs)), pack=1,
-                                               result_shape_dtypes=[jnp.zeros(shape, F32)])
+                                               result_shape_dtypes=[jax.ShapeDtypeStruct(shape, F32)])
         return r
 
     def add(self, a, b):
