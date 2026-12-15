@@ -283,6 +283,20 @@ against the first-pass DBS-off runs of the same seeds, except G10, which brings 
 - *authors only*: readings matter but the twin can't rank them (none is closer on more than half of
   the numbers that matter), or the question can't be tested on the twin.
 
+**Amendment, dec 15 2026 (written before any rerun had started or any rerun number existed).** The
+stored first pass ran on the twin before the speed push (rounding-level changes and the fixed-order
+LFP sum, `PARITY.md` § Speed push), and a 130 s run is chaotic, so the same seed on today's code is
+not the same trajectory. Pairing reruns with the stored runs would mix that drift into every flip.
+So each rerun batch now carries an in-batch first-pass control: every scenario and controller a
+flip touches, DBS-off runs included (12 copies per seed; 62 per seed in all, 248 for seeds 0-3).
+Every variant is paired by seed with that control (same code, same batch) instead of the stored run,
+and scored against the control's DBS-off runs, except where a flip changes the drive (G10), which
+brings its own and is refused without them. The matters threshold, closer rule and verdicts are
+unchanged. The control against the stored first pass is printed apart as a *null flip* (chaos and
+code drift alone, the noise any flip sits in); it enters no verdict. The scorer also refuses a chunk
+run with a variants file other than the current one, and the batch script exits with the scorer's
+status.
+
 ### Gap tests: re-score results (G1-G3, dec 15 2026)
 
 `gaptests.py rescore` on the float64 first pass, seeds 0-15 (`runs/table2-f64-gaptests/rescore.txt`,

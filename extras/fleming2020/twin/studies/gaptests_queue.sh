@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # The Table 2 gap-test reruns (twin/studies/README.md § Gap tests, pre-registered dec 15 2026): every
 # flip in gaptests_variants.json, seeds 0-3, only the scenarios and controllers each flip affects, in
-# ONE batch per seed chunk (copies = variants x labels: 51 per seed, 204 for seeds 0-3), then the
-# CPU scoring. A finished chunk (its table.json) is skipped on a rerun. Start detached, from
+# ONE batch per seed chunk with the in-batch first-pass control (copies = variants x labels: 62 per
+# seed, 248 for seeds 0-3), then the CPU scoring; the script exits with the first failing rc. A finished chunk (its table.json) is skipped on a rerun. Start detached, from
 # extras/fleming2020:
 #   scruff --bg --gpu --priority low --time-limit 20h -n fleming-gaptests \
 #     bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
-# Chunks: GAPTESTS_CHUNKS="first-seed:count ..." (default "0:4", one 204-copy batch, about 11.8 h of
-# GPU at the measured float64 throughput; "0:2 2:2" makes two 102-copy chunks of about 6.9 h each,
-# about 13.8 h in all, if a lost chunk must stay well under 12 h).
+# Chunks: GAPTESTS_CHUNKS="first-seed:count ..." (default "0:4", one 248-copy batch, about 14 h of
+# GPU extrapolated from the measured float64 throughput; "0:2 2:2" makes two 124-copy chunks of
+# about 8 h each, if a lost chunk must stay well under 12 h).
 # Pauses: `scruff timeout` stops its clock while scruff pauses the job.
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
@@ -33,4 +33,6 @@ for c in $CHUNKS; do
 done
 timeout 1800 twin/.venv/bin/python -I twin/studies/gaptests.py reruns --root "$ROOT" --first "$FIRST" \
   --unseal "$VERDICT" --out "$OUT" --json "${OUT%/reruns}/reruns.json" > "${OUT%/reruns}/reruns.txt" 2>&1
-echo "$(date -Is) scored rc=$? -> ${OUT%/reruns}/reruns.txt"
+rc=$?
+echo "$(date -Is) scored rc=$rc -> ${OUT%/reruns}/reruns.txt"
+exit $rc

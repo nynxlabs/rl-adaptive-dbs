@@ -1,6 +1,7 @@
 [
- {"name": "first-pass", "scenarios": ["s1"], "controllers": ["self_tuning"],
-  "why": "control: must match the stored first pass bit for bit"},
+ {"name": "first-pass",
+  "controllers": {"s1": ["off", "self_tuning", "p7", "p10", "p26"], "s2": ["off", "self_tuning", "p10", "p40"], "s3": ["self_tuning", "p10", "p40"]},
+  "why": "the in-batch control every variant is paired with (same code, same batch, same seed); against the stored first pass it is the null flip"},
  {"name": "st_fullwave", "set": {"rectify": "full-wave"}, "controllers": ["self_tuning"],
   "why": "G4, ledger gap.rectification: (9b) prints |e|"},
  {"name": "st_theta0_10", "set": {"theta0": 10.0}, "controllers": ["self_tuning"],

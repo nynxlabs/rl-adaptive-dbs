@@ -262,7 +262,8 @@ def run(a):
     os.replace(os.path.join(out, "table.tmp.npz"), os.path.join(out, "table.npz"))
     import subprocess
     head = subprocess.run(["git", "-C", a.root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    meta = dict(dtype=a.dtype, seeds=seeds, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root),
+    twin = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    meta = dict(dtype=a.dtype, seeds=seeds, twin_commit=twin, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root),
                 root_commit=head, labels=len(labels), mu_max_mA=a.mu_max_ma, reading=a.reading)
     if plan[0][0] is not None:
         meta["variants"] = [dict(name=name, set=sets, copies=sum(1 for v, _ in vsets if v == name))
