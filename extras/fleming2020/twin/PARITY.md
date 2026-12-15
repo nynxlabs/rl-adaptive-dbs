@@ -517,3 +517,8 @@ and open-loop metric passes (CL A +0.043 [-0.035, +0.120] vs 0.181; CL P +0.096 
 not used for results. The freeze rule looked at the controller readout, the lean float32 showed on
 seeds 0-15; float32's network sits in a slightly stronger beta state with DBS off, which the 16-seed
 twin-vs-twin search didn't flag (all specs passed OFF B against the float64 twin there).
+
+**Decision (dec 15 2026, the maintainers):** float64 is the only mode for now; no second mixed-precision
+round. Mixed precision may come back later only as a search/training mode (float32 for RL training or
+sweeps that find candidates), with a scorer check that refuses float32 records for anything reported;
+not built yet.
