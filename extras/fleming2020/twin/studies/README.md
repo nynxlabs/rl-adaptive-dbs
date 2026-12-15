@@ -232,3 +232,53 @@ paper gives no bound and says self-tuning "maintained the LFP beta ARV at the ta
 
 Both are second-pass candidates. Whether they enter the paper-only pass or a later one is the
 maintainers' call (the freeze decision).
+
+## Gap tests (pre-registered dec 15 2026)
+
+Written and committed before any number below was computed. Each test flips one paper-only reading
+and records how Table 2 moves. Every variant is a labelled sensitivity record: none is adopted, and
+none changes a first-pass number or file (the freeze stays the maintainers' call).
+
+**Questions.** Free re-scores of the stored float64 runs (seeds 0-15, `studies/gaptests.py`, output
+`runs/table2-f64-gaptests/`):
+- G1 power formula: pulse train (first pass) vs envelope, biphasic pulses (x2), the mean current
+  squared, and in scenario 3 Z held at 0.5 kOhm or the commanded mu as I_DBS.
+- G2 error form in the MSE: relative/absolute x signed/half-wave rectified, and the ARV sampled at
+  the step's start instead of its end. Scenario 1 self-tuning is compared with both 7.9 (Table 2)
+  and 17.9 (the text's 82.1 % reduction, ledger `audit.s1_selftuning_mse`).
+- G3 DBS-off reference: same-seed whole run (first pass) vs the seed-pooled off MSE, per-segment
+  ratios, dropping the first segment (from both runs, or from the off run only), and scenario 3
+  divided by scenario 1's off MSE on scenario 1's own targets.
+
+Reruns, seeds 0-3, only the scenarios a flip affects (`studies/gaptests_queue.sh`):
+- G4 rectification in (9b): half-wave (first pass) vs full-wave |e| as printed.
+- G5 theta(0): 0 vs 10 vs 40.
+- G6 theta integrator: exact vs Euler.
+- G7 the controller's error: relative vs absolute (uV).
+- G8 controller timing: a call every 20 ms vs every 100 ms (reading the newest ARV, or the mean of
+  the period's five).
+- G9 scenario 3 impedance: voltage control vs current control.
+- G10 high drive: the authors' default bias (26 Hz peak, about 33 spikes/s) vs a bias at about 26
+  spikes/s (0.2357 nA, interpolated from the drive-level sweep above, not simulated at that value).
+
+**Compared.** Each variant against the first-pass reading on the same seeds, paired by seed: the
+mean over seeds of (variant - first pass) for every Table 2 MSE % and power. Reruns are scored
+against the first-pass DBS-off runs of the same seeds, except G10, which brings its own.
+
+**Matters:** a variant moves a Table 2 mean by more than that number's seed sd in the first pass
+(16 seeds, `scores/table2.json`):
+
+| sd | s1 ST | P7 | P10 | P26 | s2 ST | P10 | P40 | s3 ST | P10 | P40 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| MSE % | 0.89 | 2.02 | 2.04 | 2.04 | 1.19 | 2.30 | 1.03 | 1.81 | 2.23 | 1.93 |
+| power uW | 0.227 | 0.123 | 0.105 | 0.191 | 0.279 | 0.125 | 0.135 | 0.160 | 0.108 | 0.058 |
+
+**Closer to the paper:** a smaller |log(twin mean / paper value)|.
+
+**Verdict per question:**
+- *settled by test*: no reading matters (the choice can't explain the gap), or one reading is
+  closer to the paper on every number that matters. It says what the twin shows, not what we adopt.
+- *narrowed*: readings matter, and one is closer on most but not all of those numbers, or a reading
+  is ruled out (farther on every number that matters).
+- *authors only*: readings matter but the twin can't rank them (none is closer on more than half of
+  the numbers that matter), or the question can't be tested on the twin.
