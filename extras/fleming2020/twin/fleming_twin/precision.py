@@ -8,6 +8,7 @@ A spec is a base precision and the pieces that differ from it, joined by ``+``::
     f32                         every piece float32
     f32+lfp64+syn64             float32, with the LFP sum and the synapses in float64
     mixed:f32+cells64           the same syntax with a ``mixed:`` prefix (``stats.py twin --dtype``)
+    f64+cableds                 float64, with the cable kernel's arithmetic in double-single (below)
 
 The pieces (each holds its state and does its arithmetic in its own precision; a value that crosses
 from one piece to another is cast once, where it's read):
@@ -28,6 +29,12 @@ knob: the beta readout (``batch.beta_arv``: SciPy's ``filtfilt`` with float64 co
 float64 whatever the samples' type) and the PI controller (the authors' ``Controllers.py``, Python
 floats). A spec naming them is refused with that explanation.
 
+``cableds`` is not a piece but a mode of the ``cable`` piece: its state stays float64 in memory and the
+GPU cable kernel does its arithmetic in double-single (each value an unevaluated sum of two float32s,
+about 48 significant bits; ``ds.py``, ``kernels._kernel_ds``). It needs the cable in float64 and the
+Pallas kernel (on the CPU in Pallas' interpret mode); the plain-JAX cable step refuses it
+(``network.make_step``, ``batch.Twin``). A spec with it is never ``uniform``.
+
 A uniform spec builds exactly the step it built before this module existed (the casts it adds are to
 the dtype a value already has, which JAX drops), so ``f64`` and ``f32`` are bit-identical to the plain
 float64 and float32 twins.
@@ -40,6 +47,7 @@ import numpy as np
 
 PIECES = ("cable", "int", "stn", "gpe", "gpi", "thal", "syn", "lfp", "input")
 GROUPS = {"cells": ("int", "stn", "gpe", "gpi", "thal"), "gp": ("gpe", "gpi")}
+DS = "cableds"  # the double-single cable kernel (a mode of the cable piece, not a dtype)
 HOST = {
     "beta": "the beta readout runs on the host in float64 in every spec (SciPy filtfilt, float64 coefficients)",
     "pi": "the PI controller runs on the host in float64 in every spec (Controllers.py, Python floats)",
@@ -50,17 +58,23 @@ NAMES = {v: "f" + k for k, v in BITS.items()}
 
 @dataclass(frozen=True)
 class Precision:
-    """The dtype of each piece (``prec["stn"]``) and the base the spec started from."""
+    """The dtype of each piece (``prec["stn"]``) and the base the spec started from. ``cable_ds``: the cable
+    kernel computes in double-single (the cable's state stays float64)."""
     base: np.dtype
     dtypes: tuple  # one np.dtype per PIECES entry
+    cable_ds: bool = False
+
+    def __post_init__(self):
+        if self.cable_ds and self["cable"] != np.float64:
+            raise ValueError("precision: %s needs the cable in float64 (its state stays float64)" % DS)
 
     def __getitem__(self, piece):
         return self.dtypes[PIECES.index(piece)]
 
     @property
     def uniform(self):
-        """The one dtype of a spec without exceptions, else None."""
-        return self.base if all(d == self.base for d in self.dtypes) else None
+        """The one dtype of a spec without exceptions, else None (a ``cableds`` spec is never uniform)."""
+        return self.base if all(d == self.base for d in self.dtypes) and not self.cable_ds else None
 
     @property
     def name(self):
@@ -75,6 +89,8 @@ class Precision:
                 del diff[p]
             diff = dict([("cells", d)] + list(diff.items()))
         out += ["%s%s" % (p, NAMES[d][1:]) for p, d in diff.items()]
+        if self.cable_ds:
+            out.append(DS)
         return "+".join(out)
 
     def __str__(self):
@@ -89,7 +105,7 @@ def uniform(dtype) -> Precision:
 
 
 def parse(spec: str) -> Precision:
-    """``f32``, ``f64``, ``f32+lfp64+syn64``, ``mixed:f32+cells64`` -> Precision."""
+    """``f32``, ``f64``, ``f32+lfp64+syn64``, ``mixed:f32+cells64``, ``f64+cableds`` -> Precision."""
     s = spec.strip()
     if s.startswith("mixed:"):
         s = s[len("mixed:"):]
@@ -99,19 +115,27 @@ def parse(spec: str) -> Precision:
     base = BITS[toks[0][1:]]
     d = dict.fromkeys(PIECES, base)
     seen = set()
+    ds = False
     for t in toks[1:]:
+        if t == DS:
+            if ds:
+                raise ValueError("precision spec %r: %s set twice" % (spec, DS))
+            ds = True
+            continue
         piece, bits = t[:-2], t[-2:]
         if piece in HOST:
             raise ValueError("precision spec %r: %s has no knob: %s" % (spec, t, HOST[piece]))
         if bits not in BITS or (piece not in PIECES and piece not in GROUPS):
-            raise ValueError("precision spec %r: unknown piece %r (pieces: %s; groups: %s; then 32 or 64)" % (
-                spec, t, " ".join(PIECES), " ".join(GROUPS)))
+            raise ValueError("precision spec %r: unknown piece %r (pieces: %s; groups: %s; then 32 or 64; or %s)" % (
+                spec, t, " ".join(PIECES), " ".join(GROUPS), DS))
         for p in GROUPS.get(piece, (piece,)):
             if p in seen:
                 raise ValueError("precision spec %r: %s set twice" % (spec, p))
             seen.add(p)
             d[p] = BITS[bits]
-    return Precision(base, tuple(d[p] for p in PIECES))
+    if ds and d["cable"] != np.float64:
+        raise ValueError("precision spec %r: %s needs the cable in float64 (e.g. f64+%s)" % (spec, DS, DS))
+    return Precision(base, tuple(d[p] for p in PIECES), ds)
 
 
 def as_precision(x) -> Precision:
