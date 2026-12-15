@@ -196,6 +196,10 @@ So the drive level is not what separates scenario 2 from the paper.
 Power agrees within 2 %. Wall time per 8-seed chunk: 14.6 h before the speed push, 9.1 h on round 1,
 6.9 h on round 2.
 
+Seeds 48-63 (dec 15, round 2 and the merged branch, which a GPU check found bit-identical to round 2 on
+step (b)) change nothing: over all 32 extra seeds (`table2-s16-63.txt`) every MSE mean is within 1.1
+points of seeds 0-15's and every power within 2 %. 6.7 h per 8-seed chunk.
+
 ## Reading the gap: exploratory re-scores (dec 14 2026)
 
 These re-score the stored float64 runs (`studies/rescore.py`, output `scores/rescore.txt`). They
