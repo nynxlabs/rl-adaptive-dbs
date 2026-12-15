@@ -410,6 +410,28 @@ Against the morning's baseline, float64 at 256 copies went from 375 to about 709
 96 copies from 289 to 598 (2.1x). The Table 2 float64 chunk of seeds 16-23 (104 copies), on round 1's
 code, took 9.1 h against 14.6 h for seeds 2-9 before the speed push.
 
+### Speed push: before and after (dec 14 2026)
+
+sim ms/s summed over copies, one 20 ms chunk timed after one to compile (`parity/speed.py`). "Before" is
+the morning's baseline (`runs/speed-push/before.json`); float64 "after" is round 2 (`gate-2`, 64/2 at
+256 copies); mixed is `f32+lfp64` on the round-2 code (`runs/speed-mixed/`).
+
+| Copies | float64 before | float64 after | mixed `f32+lfp64` | float32 before |
+|---|---|---|---|---|
+| 12 | 61 | 89 | 554 | 421 |
+| 96 | 289 | 598 | 2,500 | 1,490 |
+| 256 | 375 | 709 | 2,813 | 1,732 |
+| 1,024 | 396 | 621 | 2,957 | 1,781 |
+
+Per copy at 256 copies: float64 1.5 -> 2.8 sim ms/s, mixed 11.0.
+
+**One 16-seed Table 2 (208 copies x 136 s simulated, run as two 8-seed chunks of 104 copies):**
+- float64 before: 36.3 h measured (seeds 0-15, chunks of 2, 8 and 6 seeds, dev-work pauses included);
+  about 29 h in two 8-seed chunks at the old 14.6 h per chunk.
+- float64 after: about 13.8 h (6.9 h measured for the 8-seed chunk of seeds 24-31).
+- mixed: about 3-4 h, extrapolated from the throughput ratio at ~100 copies (4.2x float64); not run.
+  The mixed spec failed its held-out judgment (§ Mixed precision), so it isn't used for results.
+
 ## Mixed precision (dec 14 2026)
 
 float32 with chosen pieces in float64, as the fast mode for big sweeps (§ Held-out set). A spec names a
