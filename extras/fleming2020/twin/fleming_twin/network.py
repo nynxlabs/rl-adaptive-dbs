@@ -196,6 +196,9 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
     solve = solve or cable.thomas
     cable_step = cable_step or (lambda *a: cable.step(*a, solve=solve))
     prec = precision.as_precision(dtype)
+    if prec.cable_ds and cable_step is None:  # cable.step is float64: it would drop the double-single silently
+        raise ValueError("precision %s: pass the double-single cable kernel as cable_step "
+                         "(functools.partial(kernels.cable_step, cable_ds=True))" % prec.name)
     d_cab, d_syn, d_lfp = prec["cable"], prec["syn"], prec["lfp"]
     f = lambda a: jnp.asarray(a, d_syn)
     proj = topo.proj
