@@ -3,7 +3,7 @@
 # flip in gaptests_variants.json, seeds 0-3, only the scenarios and controllers each flip affects, in
 # ONE batch per seed chunk (copies = variants x labels: 51 per seed, 204 for seeds 0-3), then the
 # CPU scoring. A finished chunk (its table.json) is skipped on a rerun. Start detached, from
-# extras/fleming2020 (GPU work is queued by the maintainers, never by an agent):
+# extras/fleming2020:
 #   scruff --bg --gpu --priority low --time-limit 20h -n fleming-gaptests \
 #     bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
 # Chunks: GAPTESTS_CHUNKS="first-seed:count ..." (default "0:4", one 204-copy batch, about 11.8 h of
