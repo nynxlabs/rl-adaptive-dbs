@@ -7,6 +7,13 @@
         [--seed-start 0] [--seeds 4] [--dtype f32] [--duration-s 130]
     twin/.venv/bin/python twin/studies/selftuning.py summary --out DIR
 
+Sensitivity variants (the gap tests, twin/studies/README.md § Gap tests): ``run --set key=JSON ...
+--variant NAME`` runs every copy under one variant; ``run --variants FILE.json`` runs several in one
+batch (copies = variants x labels), each a dict ``{"name", "set", "scenarios"?, "controllers"?,
+"low"?, "borrow_off"?}``. A variant copy's label ends in ``@NAME``, which ``parse_label`` refuses, so
+``summary``/``rescore.py`` can't mix it into a first-pass table; ``gaptests.py reruns`` scores them.
+Without --set/--variant/--variants the run is the first pass, unchanged.
+
 ``run`` writes one chunk, ``DIR/seeds<a>-<b>/`` (``table.npz``, ``table.json``), and skips a chunk
 that is already there, so a long study is several short jobs (seed ranges) that can stop and
 restart between chunks. ``summary`` pools every chunk in DIR.
@@ -38,6 +45,11 @@ HIGH_NA = 0.245
 PERIOD_S = 0.02
 FREQ_HZ, PW_MS = 130.0, 0.06
 OFF_FROM = {"s3": "s1"}
+FIRST_PASS = "first-pass"
+# --set keys: the controller's (passed to make_controller over {"to_uV": 1000}) and the runner's own.
+CONTROLLER_KEYS = {"tau_theta_s", "sigma", "theta0", "control_period_s", "integrator", "amplitude_range_mA",
+                   "error", "rectify", "read", "to_uV", "signal_units", "amplitude_units"}
+RUNNER_KEYS = {"impedance_mode", "z0_kohm", "high_nA", "control_period_s", "read"}
 
 
 SEAL = "SEALED"
@@ -90,24 +102,80 @@ def level_at(sc, t):
     return [v for t0, v in sc.drive if t0 <= t + 1e-9][-1]
 
 
-def runs_for(fs, scenarios, controllers, lows, seeds):
+def runs_for(fs, scenarios, controllers, lows, seeds, borrow_off=True):
     """(scenario, low, controller, seed) for every copy; low is None where the drive never goes low.
-    A scenario borrowing its DBS-off run (OFF_FROM) gets that scenario's off copy added."""
+    A scenario borrowing its DBS-off run (OFF_FROM) gets that scenario's off copy added (unless not
+    ``borrow_off``). ``controllers``: one list for every scenario, or {scenario: list}."""
     want = []
     for sid in scenarios:
         sc = fs.SCENARIOS[sid]
         has_low = any(v == "low" for _, v in sc.drive)
-        ctrls = list(controllers or fs.TABLE2_CONTROLLERS[sid])
+        per = controllers.get(sid) if isinstance(controllers, dict) else controllers
+        ctrls = list(per or fs.TABLE2_CONTROLLERS[sid])
         for low in (lows if has_low else [None]):
             for c in ctrls:
                 want.append((sid, low, c))
-        if "off" not in ctrls and sid in OFF_FROM:
+        if borrow_off and "off" not in ctrls and sid in OFF_FROM:
             src = OFF_FROM[sid]
             if any(v == "low" for _, v in fs.SCENARIOS[src].drive):
                 raise ValueError("a borrowed DBS-off run with a low drive is not supported")
             if (src, None, "off") not in want:
                 want.append((src, None, "off"))
     return [(sid, low, c, s) for (sid, low, c) in want for s in seeds]
+
+
+def parse_set(items):
+    """--set key=JSON (a bare word that isn't JSON is taken as a string)."""
+    out = {}
+    for item in items or []:
+        if "=" not in item:
+            raise SystemExit("--set wants key=JSON, got %r" % item)
+        k, v = item.split("=", 1)
+        try:
+            out[k] = json.loads(v)
+        except json.JSONDecodeError:
+            out[k] = v
+    return out
+
+
+def check_set(name, sets):
+    bad = set(sets) - CONTROLLER_KEYS - RUNNER_KEYS
+    if bad:
+        raise SystemExit("variant %s: unknown --set keys %s (controller: %s; runner: %s)" % (
+            name, sorted(bad), sorted(CONTROLLER_KEYS), sorted(RUNNER_KEYS)))
+    if sets.get("impedance_mode", "voltage") not in ("voltage", "current"):
+        raise SystemExit("variant %s: impedance_mode is voltage or current" % name)
+    m = sets.get("control_period_s", PERIOD_S) / PERIOD_S
+    if abs(m - round(m)) > 1e-9 or round(m) < 1:
+        raise SystemExit("variant %s: control_period_s must be a whole number of 20 ms calls" % name)
+
+
+def variants_of(a):
+    """[(name or None, set, scenarios, controllers, lows, borrow_off)]; [(None, {}, ...)] is the first pass."""
+    if a.variants:
+        if a.set or a.variant:
+            raise SystemExit("--variants excludes --set and --variant")
+        with open(a.variants) as fh:
+            spec = json.load(fh)
+        out, seen = [], set()
+        for v in spec:
+            name = v["name"]
+            if name in seen or "/" in name or "@" in name:
+                raise SystemExit("variant names must be unique, without '/' or '@': %r" % name)
+            seen.add(name)
+            sets = dict(v.get("set") or {})
+            check_set(name, sets)
+            if name == FIRST_PASS and sets:
+                raise SystemExit("the first-pass variant takes no settings")
+            out.append((name, sets, v.get("scenarios", a.scenarios), v.get("controllers", a.controllers),
+                        v.get("low", a.low), bool(v.get("borrow_off", False))))
+        return out
+    sets = parse_set(a.set)
+    if sets or (a.variant and a.variant != FIRST_PASS):
+        name = a.variant or "set"
+        check_set(name, sets)
+        return [(name, sets, a.scenarios, a.controllers, a.low, True)]
+    return [(None, {}, a.scenarios, a.controllers, a.low, True)]
 
 
 def run(a):
@@ -125,7 +193,12 @@ def run(a):
     if os.path.exists(os.path.join(out, "table.json")):
         print("done already: %s" % out)
         return
-    labels = runs_for(fs, a.scenarios, a.controllers, a.low, seeds)
+    plan = variants_of(a)
+    labels, vsets = [], []
+    for name, sets, scen, ctrls, lows, borrow in plan:
+        for l in runs_for(fs, scen, ctrls, lows, seeds, borrow):
+            labels.append(l)
+            vsets.append((name, sets))
     dtype = jnp.float64 if a.dtype == "f64" else jnp.float32
     t0 = time.time()
     ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), dtype)
@@ -140,30 +213,43 @@ def run(a):
     cfg = {"to_uV": 1000.0}
     if a.mu_max_ma is not None:  # paper-only reading 2: bound the delivered current (the 3 mA clip below), not mu
         cfg["amplitude_range_mA"] = [0.0, a.mu_max_ma]
-    ctrls = [fs.make_controller(c, fs.SCENARIOS[sid], cfg) for sid, _, c, _ in labels]
+    ctrls = [fs.make_controller(c, fs.SCENARIOS[sid], {**cfg, **{k: v for k, v in sets.items() if k in CONTROLLER_KEYS}})
+             for (sid, _, c, _), (_, sets) in zip(labels, vsets)]
     for c in ctrls:
         c.reset(0)
+    # per copy runner settings (the first pass: voltage control at Z0, high = 0.245 nA, a call every 20 ms)
+    current = np.array([sets.get("impedance_mode", "voltage") == "current" for _, sets in vsets])
+    z0 = np.array([float(sets.get("z0_kohm", fs.Z0_KOHM)) for _, sets in vsets])
+    high = [float(sets.get("high_nA", HIGH_NA)) for _, sets in vsets]
+    every = np.array([int(round(sets.get("control_period_s", PERIOD_S) / PERIOD_S)) for _, sets in vsets])
+    mean_read = [sets.get("read", "latest") == "mean" for _, sets in vsets]
 
     def drive_bias(t):
-        return np.array([HIGH_NA if level_at(sc, t) == "high" else low for sc, (_, low, _, _) in zip(scs, labels)])
+        return np.array([hi if level_at(sc, t) == "high" else low for sc, (_, low, _, _), hi in zip(scs, labels, high)])
 
     tw.bias = jnp.asarray(drive_bias(0.0), dtype)  # the first level holds from the steady state through t = 0
     loop = batch.ClosedLoop(tw, SS_MS)
     obs = loop.start()
     n = int(round(a.duration_s / PERIOD_S))
     rec = {k: np.zeros((B, n)) for k in ("x1_in", "mu", "theta", "amp", "z", "beta_end", "bias")}
+    mus = np.zeros(B)
     for k in range(n):
         t = k * PERIOD_S
-        mus = np.zeros(B)
+        rec["x1_in"][:, k] = obs["beta"]
         for i, c in enumerate(ctrls):
-            o = Observation(t_start_s=t - PERIOD_S, t_end_s=t, values={"beta_arv": np.array([obs["beta"][i]])}, specs={})
+            m = every[i]
+            if k % m:  # a slower controller holds its output between calls
+                rec["theta"][i, k] = rec["theta"][i, k - 1]
+                continue
+            # the ARV samples of the controller's period (one per 20 ms call); "latest" reads the last
+            vals = rec["x1_in"][i, max(0, k - m + 1):k + 1] if mean_read[i] else rec["x1_in"][i, k:k + 1]
+            o = Observation(t_start_s=t - m * PERIOD_S, t_end_s=t, values={"beta_arv": vals}, specs={})
             mus[i] = float(c.act(o).amplitude)
             rec["theta"][i, k] = c.last.theta
         z = np.array([sc.impedance_at(t) for sc in scs])
-        amp = np.clip(mus * fs.Z0_KOHM / z, 0.0, 3.0)
+        amp = np.clip(np.where(current, mus, mus * z0 / z), 0.0, 3.0)
         b = drive_bias(t)
         tw.bias = jnp.asarray(b, dtype)
-        rec["x1_in"][:, k] = obs["beta"]
         obs = loop.step(amp)
         rec["mu"][:, k], rec["amp"][:, k], rec["z"][:, k] = mus, amp, z
         rec["beta_end"][:, k], rec["bias"][:, k] = obs["beta"], b
@@ -171,26 +257,39 @@ def run(a):
             print("t = %.0f s, %.0f s wall" % (t, time.time() - t0), flush=True)
     wall = time.time() - t0
     os.makedirs(out, exist_ok=True)
-    np.savez_compressed(os.path.join(out, "table.tmp.npz"), labels=np.array([label_str(l) for l in labels]), **rec)
+    np.savez_compressed(os.path.join(out, "table.tmp.npz"),
+                        labels=np.array([label_str(l, name) for l, (name, _) in zip(labels, vsets)]), **rec)
     os.replace(os.path.join(out, "table.tmp.npz"), os.path.join(out, "table.npz"))
     import subprocess
     head = subprocess.run(["git", "-C", a.root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     meta = dict(dtype=a.dtype, seeds=seeds, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root),
                 root_commit=head, labels=len(labels), mu_max_mA=a.mu_max_ma, reading=a.reading)
+    if plan[0][0] is not None:
+        meta["variants"] = [dict(name=name, set=sets, copies=sum(1 for v, _ in vsets if v == name))
+                            for name, sets, *_ in plan]
+        meta["variants_file"] = os.path.abspath(a.variants) if a.variants else None
     with open(os.path.join(out, "table.tmp.json"), "w") as fh:  # last: table.json marks the chunk done
         json.dump(meta, fh, indent=1)
     os.replace(os.path.join(out, "table.tmp.json"), os.path.join(out, "table.json"))
     print("wall %.0f s -> %s" % (wall, out))
 
 
-def label_str(l):
+def label_str(l, variant=None):
     sid, low, c, s = l
-    return "%s/%s/%s/%d" % (sid, "-" if low is None else "%g" % low, c, s)
+    base = "%s/%s/%s/%d" % (sid, "-" if low is None else "%g" % low, c, s)
+    return base if variant is None else "%s@%s" % (base, variant)
 
 
 def parse_label(x):
+    """A first-pass label; a variant label (``...@NAME``) fails here on purpose (``parse_vlabel``)."""
     sid, low, c, s = str(x).split("/")
     return sid, None if low == "-" else float(low), c, int(s)
+
+
+def parse_vlabel(x):
+    """(variant, (scenario, low, controller, seed)); a label without ``@NAME`` is the first pass."""
+    base, _, variant = str(x).partition("@")
+    return variant or FIRST_PASS, parse_label(base)
 
 
 def score(root, out, window_s=None, allow_code=False):
@@ -256,6 +355,12 @@ def main():
                    help="the controllers' bound on mu (default: the scenario module's, 3 mA). The delivered current "
                         "stays clipped at 3 mA, so a larger value bounds the current instead of mu (reading 2)")
     r.add_argument("--reading", default="first-pass", help="label stored in the chunk's table.json")
+    r.add_argument("--set", action="append", metavar="KEY=JSON",
+                   help="a sensitivity variant: override a controller setting (make_controller's config, e.g. "
+                        "rectify, theta0, integrator, error, control_period_s, read, to_uV) or a runner one "
+                        "(impedance_mode, z0_kohm, high_nA); repeatable. Labels get @NAME (--variant)")
+    r.add_argument("--variant", help="the variant's name (default 'set' when --set is given)")
+    r.add_argument("--variants", help="JSON list of variants run in one batch (copies = variants x labels)")
     s = sub.add_parser("summary")
     s.add_argument("--root", required=True)
     s.add_argument("--out", required=True)
