@@ -183,6 +183,19 @@ So the drive level is not what separates scenario 2 from the paper.
 - 44.9 h in all; about 41 h unpaused.
 
 
+**Seeds 16-31** (dec 14, run to keep the GPU busy; `runs/table2-f64-more/table2-s16-31.txt`). Seeds
+16-23 ran on round 1 of the speed push and 24-31 on round 2 (both gated against NEURON's step (b);
+`table2.seeds*.tree` records each chunk's commit). They repeat seeds 0-15 within about one seed sd:
+
+| | ST | P7 | P10 | P26 / P40 |
+|---|---|---|---|---|
+| s1, seeds 0-15 / 16-31 | 18.3 / 18.0 | 50.9 / 51.3 | 41.5 / 42.8 | 25.2 / 25.7 |
+| s2 | 29.1 / 28.8 | | 40.6 / 40.9 | 28.2 / 28.1 |
+| s3 | 43.8 / 45.5 | | 62.5 / 63.9 | 42.6 / 43.6 |
+
+Power agrees within 2 %. Wall time per 8-seed chunk: 14.6 h before the speed push, 9.1 h on round 1,
+6.9 h on round 2.
+
 ## Reading the gap: exploratory re-scores (dec 14 2026)
 
 These re-score the stored float64 runs (`studies/rescore.py`, output `scores/rescore.txt`). They
