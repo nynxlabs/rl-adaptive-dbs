@@ -49,7 +49,7 @@ FIRST_PASS = "first-pass"
 # --set keys: the controller's (passed to make_controller over {"to_uV": 1000}) and the runner's own.
 CONTROLLER_KEYS = {"tau_theta_s", "sigma", "theta0", "control_period_s", "integrator", "amplitude_range_mA",
                    "error", "rectify", "read", "to_uV", "signal_units", "amplitude_units"}
-RUNNER_KEYS = {"impedance_mode", "z0_kohm", "high_nA", "control_period_s", "read"}
+RUNNER_KEYS = {"impedance_mode", "z0_kohm", "high_nA", "control_period_s", "read", "settle_s"}
 
 
 SEAL = "SEALED"
@@ -145,6 +145,9 @@ def check_set(name, sets):
             name, sorted(bad), sorted(CONTROLLER_KEYS), sorted(RUNNER_KEYS)))
     if sets.get("impedance_mode", "voltage") not in ("voltage", "current"):
         raise SystemExit("variant %s: impedance_mode is voltage or current" % name)
+    settle = sets.get("settle_s", 0.0)
+    if not isinstance(settle, (int, float)) or settle < 0 or abs(settle / PERIOD_S - round(settle / PERIOD_S)) > 1e-9:
+        raise SystemExit("variant %s: settle_s is extra DBS-off time at the first drive level, >= 0, whole 20 ms" % name)
     m = sets.get("control_period_s", PERIOD_S) / PERIOD_S
     if abs(m - round(m)) > 1e-9 or round(m) < 1:
         raise SystemExit("variant %s: control_period_s must be a whole number of 20 ms calls" % name)
@@ -228,7 +231,13 @@ def run(a):
         return np.array([hi if level_at(sc, t) == "high" else low for sc, (_, low, _, _), hi in zip(scs, labels, high)])
 
     tw.bias = jnp.asarray(drive_bias(0.0), dtype)  # the first level holds from the steady state through t = 0
-    loop = batch.ClosedLoop(tw, SS_MS)
+    # settle_s (gap test G11): extra DBS-off time at the first drive level between the steady state and the
+    # 2.02 s pre-roll. One time axis per batch, so every copy of a run shares it.
+    settles = {float(sets.get("settle_s", 0.0)) for _, sets in vsets}
+    if len(settles) > 1:
+        raise SystemExit("settle_s differs between copies (%s): one time axis per batch, run it as its own job" % sorted(settles))
+    ss_ms = SS_MS + 1000.0 * settles.pop()  # ClosedLoop.start runs the twin on to ss_ms, then the pre-roll
+    loop = batch.ClosedLoop(tw, ss_ms)
     obs = loop.start()
     n = int(round(a.duration_s / PERIOD_S))
     rec = {k: np.zeros((B, n)) for k in ("x1_in", "mu", "theta", "amp", "z", "beta_end", "bias")}

@@ -328,31 +328,40 @@ def load_variant_copies(out):
 
 QUESTION_OF = {"st_fullwave": "G4", "st_theta0_10": "G5", "st_theta0_40": "G5", "st_euler": "G6",
                "st_abs_error": "G7", "period_100ms": "G8", "period_100ms_mean": "G8",
-               "s3_current_mode": "G9", "high_26pps": "G10"}
+               "s3_current_mode": "G9", "high_26pps": "G10", "s2_settle6": "G11"}
 TITLES = {"G4": "G4 rectification in (9b) (first pass: half-wave)",
           "G5": "G5 theta(0) (first pass: 0)",
           "G6": "G6 theta integrator (first pass: exact)",
           "G7": "G7 the controller's error (first pass: relative)",
           "G8": "G8 controller timing (first pass: a call every 20 ms, newest ARV)",
           "G9": "G9 scenario 3 impedance (first pass: voltage control)",
-          "G10": "G10 high drive (first pass: the authors' default bias, 0.245 nA)"}
+          "G10": "G10 high drive (first pass: the authors' default bias, 0.245 nA)",
+          "G11": "G11 scenario 2's settling at low drive before t = 0 (first pass: 2.02 s after a 6 s high-drive steady state)"}
 
 
-DRIVE_KEYS = {"high_nA"}   # settings that change the drive, so the DBS-off run too
+DRIVE_KEYS = {"high_nA", "settle_s"}   # settings that change the drive or its timing, so the DBS-off run too
 
 
-def chunk_variants(out, variants_file):
-    """Every chunk's recorded variants ({name: set}) must match each other and VARIANTS_FILE: a chunk
-    skipped on a rerun (its table.json exists) after the file changed would otherwise mix specs."""
-    with open(variants_file) as fh:
-        want = {v["name"]: dict(v.get("set") or {}) for v in json.load(fh)}
+def chunk_variants(out, variants_files):
+    """Every chunk's recorded variants ({name: set}) must match one of VARIANTS_FILES exactly: a chunk
+    skipped on a rerun (its table.json exists) after a file changed would otherwise mix specs. One file
+    per batch (G11's settling needs its own time axis, so its own batch)."""
+    specs = []
+    for f in variants_files:
+        with open(f) as fh:
+            specs.append({v["name"]: dict(v.get("set") or {}) for v in json.load(fh)})
+    want = {k: v for sp in specs for k, v in sp.items()}
+    if len(want) != sum(len(sp) for sp in specs):
+        raise SystemExit("variant names repeat across %s" % ", ".join(variants_files))
     for path in sorted(glob.glob(os.path.join(out, "**", "table.json"), recursive=True)):
         with open(path) as fh:
-            got = {v["name"]: v["set"] for v in json.load(fh).get("variants", [])}
-        if got != want:
-            diff = sorted(k for k in set(got) | set(want) if got.get(k) != want.get(k))
-            raise SystemExit("%s was run with other variants than %s (differ: %s); rerun that chunk" % (
-                path, variants_file, ", ".join(diff)))
+            meta = json.load(fh)
+        got = {v["name"]: v["set"] for v in meta.get("variants", [])}
+        if got not in specs:
+            raise SystemExit("%s was run with variants matching none of %s (%s); rerun that chunk" % (
+                path, ", ".join(variants_files), ", ".join(sorted(got))))
+        print("chunk %s: twin %s, root %s" % (os.path.relpath(path, out), meta.get("twin_commit", "?")[:9],
+                                            meta.get("root_commit", "?")[:9]))
     return want
 
 
@@ -463,8 +472,9 @@ def main():
         p.add_argument("--json")
         if name == "reruns":
             p.add_argument("--out", required=True, help="variant chunks (selftuning.py run --variants)")
-            p.add_argument("--variants", default=os.path.join(HERE, "gaptests_variants.json"),
-                           help="the variants file every chunk must have been run with")
+            p.add_argument("--variants", nargs="+", default=[os.path.join(HERE, "gaptests_variants.json"),
+                                                             os.path.join(HERE, "gaptests_settle.json")],
+                           help="the variants files; every chunk must have been run with one of them")
     a = ap.parse_args()
     rescore(a) if a.cmd == "rescore" else reruns(a)
 

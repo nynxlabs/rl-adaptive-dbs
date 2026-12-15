@@ -1,0 +1,5 @@
+[
+ {"name": "s2_settle6", "set": {"settle_s": 6.0}, "scenarios": ["s2"],
+  "controllers": {"s2": ["off", "self_tuning", "p10", "p40"]},
+  "why": "G11 (a review note, dec 15): scenario 2's steady state runs at high drive, leaving 2.02 s at low drive before t = 0; 6 s more at low drive, DBS off, before the pre-roll. Its own batch (one time axis per batch), paired with the main batches' first-pass control"}
+]

@@ -297,6 +297,18 @@ code drift alone, the noise any flip sits in); it enters no verdict. The scorer 
 run with a variants file other than the current one, and the batch script exits with the scorer's
 status.
 
+**Second amendment, dec 15 2026 (also before any rerun had started): G11 added.** A clean-context
+review of the frozen first pass noted that scenario 2's 6 s steady state runs at high drive, so the
+network has only 2.02 s at low drive before t = 0 and the first low period may not have settled.
+- G11 scenario 2 settling: 2.02 s at low drive before t = 0 (first pass) vs 6 s more at low drive, DBS
+  off, between the steady state and the pre-roll (`settle_s`, `gaptests_settle.json`). Seeds 0-3,
+  scenario 2's DBS-off run and three controllers (16 copies).
+- A batch has one time axis, so G11 runs as its own batch after the main ones, with its own DBS-off
+  runs, and is paired with the main batches' in-batch first-pass control (same code, same seeds;
+  batch identity makes the batch it ran in irrelevant). Same matters threshold, closer rule and
+  verdicts. About 5 h more GPU (extrapolated), so the job's limit goes from 20 h to 26 h.
+- The runner's default path is unchanged: with no `settle_s` the pre-roll starts at 6 s as before.
+
 ### Gap tests: re-score results (G1-G3, dec 15 2026)
 
 `gaptests.py rescore` on the float64 first pass, seeds 0-15 (`runs/table2-f64-gaptests/rescore.txt`,
