@@ -2,7 +2,7 @@
 # Copyright (c) 2026 nynxlabs LLC
 """Parity step (c): statistics over seeds, twin vs NEURON, judged by the bounds PARITY.md pre-registers.
 
-    twin/.venv/bin/python twin/parity/stats.py twin --out DIR [--dtype f64|f32|mixed:<spec>] [--seeds 16]
+    twin/.venv/bin/python twin/parity/stats.py twin --out DIR [--dtype f64|f32|f64+cableds|mixed:<spec>] [--seeds 16]
     twin/.venv/bin/python twin/parity/stats.py compare --twin DIR --neuron DIR [--json out]
 
 ``twin`` runs the design of PARITY.md as amended dec 11: per seed s a steady state (key 1000 + s, 6 s
@@ -49,9 +49,9 @@ def run_twin(out, dtype_name, nseeds, seed_start=0, ss_ms=SS_MS, runtime_ms=RUNT
     jax.config.update("jax_enable_x64", True)
     from fleming_twin import batch, network, precision
     dtype = precision.parse(dtype_name)
-    dtype_name = dtype.name  # canonical: f64, f32, or f32+<pieces>
-    print("precision: %s (%s)" % (dtype_name, ", ".join("%s %s" % (p, dtype[p].name) for p in precision.PIECES)),
-          flush=True)
+    dtype_name = dtype.name  # canonical: f64, f32, f32+<pieces>, or f64+cableds
+    print("precision: %s (%s%s)" % (dtype_name, ", ".join("%s %s" % (p, dtype[p].name) for p in precision.PIECES),
+                                    "; the cable kernel in double-single" if dtype.cable_ds else ""), flush=True)
     topo = network.load()
     t0 = time.time()
     seeds = list(range(seed_start, seed_start + nseeds))
@@ -278,7 +278,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("twin")
     t.add_argument("--out", required=True)
-    t.add_argument("--dtype", default="f64", help="f64, f32, or a per-piece spec (mixed:f32+lfp64; precision.py)")
+    t.add_argument("--dtype", default="f64", help="f64, f32, f64+cableds, or a per-piece spec (mixed:f32+lfp64; precision.py)")
     t.add_argument("--seeds", type=int, default=16)
     t.add_argument("--seed-start", type=int, default=0)
     t.add_argument("--ss-ms", type=float, default=SS_MS, help="shorter: a plumbing check only (compare refuses it)")

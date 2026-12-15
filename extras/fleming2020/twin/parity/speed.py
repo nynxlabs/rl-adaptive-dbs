@@ -7,7 +7,7 @@
 Each configuration runs in its own process (a failed allocation can't poison the next): one 20 ms
 chunk to compile, then ``--reps`` chunks timed (median). ``--max`` doubles the copy count from 512
 until a configuration fails, to find the most that fit on the card. ``--cpu`` runs on JAX's CPU backend
-(the XLA step; no GPU kernel).
+(the XLA step; no GPU kernel, except for f64+cableds, which runs the kernel in interpret mode).
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def one(dtype, B, reps):
     import numpy as np
     jax.config.update("jax_enable_x64", True)
     from fleming_twin import batch, precision
-    dt = precision.parse(dtype)  # f64, f32 or a per-piece spec (f32+lfp64)
+    dt = precision.parse(dtype)  # f64, f32, a per-piece spec (f32+lfp64) or f64+cableds
     t = batch.Twin(batch.seed_keys(range(B)), dt)
     t.state["n"] = jnp.asarray(30000, jnp.int32)  # past SynNoise: the steady-state chunk variant
     t.n = 30000
@@ -72,7 +72,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--copies", type=int, nargs="*", default=[1, 12, 64, 256])
-    ap.add_argument("--dtypes", nargs="*", default=["f64", "f32"], help="f64, f32 or per-piece specs (f32+lfp64)")
+    ap.add_argument("--dtypes", nargs="*", default=["f64", "f32"], help="f64, f32, per-piece specs (f32+lfp64) or f64+cableds; a row keeps the spec as given")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--max", action="store_true")
     ap.add_argument("--cpu", action="store_true")

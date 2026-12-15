@@ -5,7 +5,8 @@
     twin/.venv/bin/python twin/parity/net.py <neuron net.npz> [--floor other.npz ...] [--cpu] [--json out]
         [--save traces.npz] [--tstop ms]
 
-Replays a ``neuron_net.py net`` run in the twin (float64, or float32 with ``--f32``): NEURON's initial state, its SynNoise
+Replays a ``neuron_net.py net`` run in the twin (float64, float32 with ``--f32``, or ``--dtype f64+cableds``: the
+double-single cable kernel, which implies ``--pallas``): NEURON's initial state, its SynNoise
 draws and NoisyCurrentSource amplitudes, the authors' connections. Reports the divergence time
 (first unmatched spike) against NEURON, and between NEURON runs (the chaos floor). ``--save`` keeps the
 twin's own probe voltages, LFP and spikes, so two twin builds can be compared (``parity/twin_diff.py``);
@@ -27,11 +28,27 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
-from fleming_twin import cable, network as net  # noqa: E402
+from fleming_twin import cable, network as net, precision  # noqa: E402
+
+
+def _spec(argv):
+    """The precision from --f32 / --dtype SPEC: f64, f32 or f64+cableds (a replay has one dtype throughout)."""
+    spec = "f32" if "--f32" in argv else "f64"
+    for i, x in enumerate(argv):
+        if x == "--dtype" and i + 1 < len(argv):
+            spec = argv[i + 1]
+        elif x.startswith("--dtype="):
+            spec = x.split("=", 1)[1]
+    p = precision.parse(spec)
+    if len(set(p.dtypes)) != 1:
+        raise SystemExit("net.py replays in one dtype: f64, f32 or f64+cableds, not %s" % p.name)
+    return p
+
 
 DT = 0.01
-KERNEL = "pallas" if "--pallas" in sys.argv else "xla"
-DTYPE = jnp.float32 if "--f32" in sys.argv else jnp.float64  # state and currents; event times stay float64
+PREC = _spec(sys.argv)
+KERNEL = "pallas" if "--pallas" in sys.argv or PREC.cable_ds else "xla"
+DTYPE = PREC.base  # state and currents; event times stay float64
 POPS = {"ctx_soma": "ctx_soma", "ctx_mid": "ctx_mid", "ctx_coll": "ctx_coll", "int": "int", "stn": "stn", "gpe": "gpe",
         "gpi": "gpi", "thal": "thal"}
 
@@ -88,9 +105,10 @@ def run_twin(z, tstop=None):
     x, _ = inputs(z, nsteps)
     cs = None
     if KERNEL == "pallas":
+        import functools
         from fleming_twin import kernels
-        cs = kernels.cable_step
-    step = net.make_step(topo, 1, DTYPE, record_spikes=True, probe=5, cable_step=cs)
+        cs = functools.partial(kernels.cable_step, cable_ds=PREC.cable_ds)
+    step = net.make_step(topo, 1, PREC, record_spikes=True, probe=5, cable_step=cs)
     run = jax.jit(lambda s, xs: jax.lax.scan(step, s, xs))
     xs = jax.tree.map(lambda a: jnp.asarray(a, DTYPE), x)
     _, y = run(st, xs)
@@ -142,6 +160,7 @@ def main():
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--pallas", action="store_true", help="the GPU cable kernel (float64 matches the XLA step to rounding)")
     ap.add_argument("--f32", action="store_true", help="run the twin in float32")
+    ap.add_argument("--dtype", default=None, help="f64, f32 or f64+cableds (the double-single cable kernel; implies --pallas)")
     ap.add_argument("--json", default="")
     ap.add_argument("--save", default="", help="npz of the twin's probe voltages, LFP and spikes")
     ap.add_argument("--tstop", type=float, default=None, help="ms (default: the NEURON run's)")
@@ -156,11 +175,13 @@ def main():
     y, nsteps = run_twin(z, a.tstop)
     if a.save:
         sp = {"spk_%s" % k: np.stack(np.nonzero(v[:, 0]), axis=1).astype(np.int32) for k, v in y["spk"].items()}
-        np.savez_compressed(a.save, lfp=y["lfp"][:, 0], kernel=KERNEL, dtype=str(np.dtype(DTYPE)),
+        np.savez_compressed(a.save, lfp=y["lfp"][:, 0], kernel=KERNEL, dtype=str(np.dtype(DTYPE)) if PREC.uniform is not None else PREC.name,
                             **{"v_" + k: v[:, 0] for k, v in y["v"].items()}, **sp)
     tn, nn = spikes_twin(y), spikes_neuron(z)
     tmax = nsteps * DT
     res = {"tstop_ms": tmax, "init_max_abs_diff": init_diff if meta["perturb_mv"] == 0 else None}
+    if PREC.uniform is None:  # (the records of the uniform runs keep their old keys)
+        res.update(precision=PREC.name, kernel=KERNEL)
     res["counts"] = {k: [int(len(nn[k][0])), int(len(tn[k][0]))] for k in nn}
     t_div, where = divergence(tn, nn, tmax=tmax - 1)
     res["t_div_twin_ms"] = None if np.isinf(t_div) else float(t_div)

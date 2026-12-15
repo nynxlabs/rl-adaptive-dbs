@@ -4,7 +4,7 @@
 seed inside bigger batches, bit for bit.
 
     twin/.venv/bin/python -I twin/parity/batch_identity.py [--sizes 1 12 256] [--seed 7] [--ss-ms 300]
-        [--off-ms 100] [--loop-ms 100] [--seg-ms 20] [--kernel auto|xla|pallas] [--f32] [--json out]
+        [--off-ms 100] [--loop-ms 100] [--seg-ms 20] [--kernel auto|xla|pallas] [--f32 | --dtype SPEC] [--json out]
 
 The run follows the Table 2 path (``studies/selftuning.py``): a steady state from t = 0 with the seed's
 key (1000 + seed: membrane noise and the SynNoise window), then ``batch.copies`` of it with the seed's
@@ -19,7 +19,8 @@ For each batch size the seed sits at several positions (first, middle, last: dif
 and lanes), and every one of them is compared with the batch of 1: the LFP (every 0.5 ms sample), the
 spike counts per population and 0.5 ms bin, the amplitudes, and every leaf of the copy's state at the
 end of the steady state and at the end of the run. ``pass``: all identical. The first difference is
-reported (phase, sample, time).
+reported (phase, sample, time). ``--dtype`` takes a precision spec (``f64``, ``f32``, ``f64+cableds``;
+precision.py); ``auto`` picks the Pallas kernel on a GPU, and for ``f64+cableds`` everywhere.
 """
 from __future__ import annotations
 
@@ -32,6 +33,11 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _label(prec):
+    """float64 / float32 as before for a uniform spec, else the spec (f64+cableds)."""
+    return str(np.dtype(prec.uniform)) if prec.uniform is not None else prec.name
 
 
 def positions(B):
@@ -131,16 +137,19 @@ def main():
     ap.add_argument("--loop-ms", type=float, default=100.0)
     ap.add_argument("--seg-ms", type=float, default=20.0)
     ap.add_argument("--kernel", default="auto", choices=["auto", "xla", "pallas"])
-    ap.add_argument("--f32", action="store_true")
+    ap.add_argument("--f32", action="store_true", help="the same as --dtype f32")
+    ap.add_argument("--dtype", default=None, help="a precision spec (f64, f32, f64+cableds; precision.py)")
     ap.add_argument("--json", default="")
     a = ap.parse_args()
     import jax
-    import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
-    dtype = jnp.float32 if a.f32 else jnp.float64
-    kernel = ("pallas" if jax.default_backend() == "gpu" else "xla") if a.kernel == "auto" else a.kernel
+    from fleming_twin import precision
+    if a.f32 and a.dtype not in (None, "f32"):
+        ap.error("--f32 and --dtype %s" % a.dtype)
+    dtype = precision.parse(a.dtype or ("f32" if a.f32 else "f64"))
+    kernel = ("pallas" if jax.default_backend() == "gpu" or dtype.cable_ds else "xla") if a.kernel == "auto" else a.kernel
     assert a.sizes[0] == 1 or len(a.sizes) > 1, "the first size is the reference"
-    res = dict(backend=jax.default_backend(), device=str(jax.devices()[0]), dtype=str(np.dtype(dtype)), kernel=kernel,
+    res = dict(backend=jax.default_backend(), device=str(jax.devices()[0]), dtype=_label(dtype), kernel=kernel,
                seed=a.seed, ss_ms=a.ss_ms, off_ms=a.off_ms, loop_ms=a.loop_ms, seg_ms=a.seg_ms, runs=[], compared=[])
     ref = None
     for B in a.sizes:
