@@ -98,7 +98,7 @@ tiers:
       neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 40h bash twin/parity/neuron_c_queue.sh twin/runs/neuron-heldout 16 31 b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910"
       twin: "twin/.venv/bin/python twin/parity/stats.py twin --out <dir> --dtype <mixed> --seeds 16 --seed-start 16"
       compare: "twin/.venv/bin/python twin/parity/stats.py compare --twin <dir> --neuron twin/runs/neuron-heldout/c --held-out-final <commit> --json <out>"
-    result: "NEURON side complete dec 12: 16 steady states, 32 runs (not opened). cl-s19 segfaulted once at ~8.8 s simulated (a null function-pointer call in the NEURON process, 3 runs in parallel); the same command reran it alone and it finished. Float64 second look dec 14 (--held-out-secondary, reported only): pass, all 25 metrics; CL P +4.5 %. The mixed-precision twin is judged later with --held-out-final"
+    result: "NEURON side complete dec 12 (cl-s19 segfaulted once, rerun alone, finished). Float64 second look dec 14 (--held-out-secondary, reported only): pass. Mixed-precision judgment dec 14 (--held-out-final a0da6ce, spec f32+lfp64): FAIL on OFF B (+9.3 % [+2.8, +15.7] vs 15 %), every OL/CL metric passes; float64 stays the only trusted mode"
     status: running
     pointers: ["extras/fleming2020/twin/PARITY.md § Held-out set"]
 

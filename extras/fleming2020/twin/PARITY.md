@@ -461,3 +461,13 @@ no tie within 5 %). Frozen: spec `f32+lfp64` at commit a0da6ce. It goes to the h
 The ranking itself is a 16-seed look and partly noise (the float64-vs-float64 row leans +1.7 % on CL
 B_ctrl). What it suggests, not shows: float32's readout lean starts in the LFP sum, the one piece whose
 promotion both removes most of the lean and costs nothing.
+
+**Held-out judgment: fail** (dec 14 2026, `stats.py compare --held-out-final a0da6ce`, spec `f32+lfp64`
+against NEURON on seeds 16-31; `runs/mixed-heldout/f32+lfp64/verdict.{txt,json}`). Every closed-loop
+and open-loop metric passes (CL A +0.043 [-0.035, +0.120] vs 0.181; CL P +0.096 [-0.097, +0.289] vs
+0.382; CL B_ctrl +0.7 %), but DBS-off beta fails: OFF B +9.3 % [+2.8, +15.7] against a bound of 15 %
+(the CI excludes 0 and crosses the bound). The float64 twin's second look on the same seeds gave OFF B
++2.1 % [-4.2, +8.4]. As pre-registered, a fail keeps float64 as the only trusted mode; the mixed spec is
+not used for results. The freeze rule looked at the controller readout, the lean float32 showed on
+seeds 0-15; float32's network sits in a slightly stronger beta state with DBS off, which the 16-seed
+twin-vs-twin search didn't flag (all specs passed OFF B against the float64 twin there).
