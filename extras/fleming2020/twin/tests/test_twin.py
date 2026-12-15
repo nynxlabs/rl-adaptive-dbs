@@ -110,7 +110,7 @@ def test_mixed_precision_step_keeps_each_piece_in_its_dtype(spec):
 
 @needs_upstream
 @pytest.mark.parametrize("spec,kernel", [("f32+cells64+syn64+lfp64", "xla"), ("f32+cable64+lfp64", "xla"),
-                                         ("f32+cable64", "pallas"), ("f64+cable32", "pallas")])
+                                         ("f32+cable64", "pallas"), ("f64+cable32", "pallas"), ("f64+cableds", "auto")])
 def test_mixed_precision_twin_runs(spec, kernel):
     """A short batched run with DBS on: the promoted pieces come out float64, the rest float32, and the
     run is sane (finite, some spikes). ``pallas`` off a GPU is the kernel in interpret mode."""
@@ -119,6 +119,7 @@ def test_mixed_precision_twin_runs(spec, kernel):
     B, L = 2, 300
     tw = batch.Twin(batch.seed_keys([0, 1]), spec, kernel=kernel)
     assert tw.prec == prec and tw.dtype == prec["input"] and tw.bias.dtype == prec["input"]
+    assert tw.kernel == ("pallas" if kernel == "auto" else kernel)  # (auto: f64+cableds takes the kernel anywhere)
     unit, _, _ = dbs.generate_dbs_signal(0.0, (L + 2) * batch.DT, batch.DT, 1.0, dbs.FREQ_HZ, dbs.PULSE_MS, 0)
     A = np.array([[1.5, 0.0], [2.5, 0.0]])
     tw.run(L, unit[:L + 1], np.zeros(L + 1, np.int32), A, np.stack([dbs.n_entrained(A[:, 0]), [0, 0]], axis=1))
@@ -138,9 +139,74 @@ def test_precision_specs():
     assert precision.parse("mixed:f32+cells64+lfp64").name == "f32+cells64+lfp64"
     assert precision.parse("f32+lfp64+cells64").name == "f32+cells64+lfp64"  # canonical order
     assert precision.parse("f32+gp64")["gpe"] == jnp.float64 and precision.parse("f32+gp64")["stn"] == jnp.float32
-    for bad in ("f32+pi64", "f32+beta64", "f32+lfp", "f16", "f32+stn64+cells32"):
+    for bad in ("f32+pi64", "f32+beta64", "f32+lfp", "f16", "f32+stn64+cells32", "f32+cableds", "f64+cable32+cableds",
+                "f64+cableds+cableds"):
         with pytest.raises(ValueError):
             precision.parse(bad)
+    ds = precision.parse("mixed:f64+cableds")
+    assert ds.name == "f64+cableds" and precision.parse(ds.name) == ds and ds.cable_ds and ds["cable"] == jnp.float64
+    assert ds.uniform is None and ds != precision.parse("f64")  # never mistaken for the plain float64 twin
+    assert precision.parse("f32+cable64+cableds").name == "f32+cable64+cableds"
+
+
+@needs_upstream
+def test_cableds_refuses_the_xla_cable():
+    """The plain-JAX cable step is float64: f64+cableds there would silently be the float64 twin."""
+    with pytest.raises(ValueError):
+        batch.Twin(batch.seed_keys([0]), "f64+cableds", kernel="xla")
+    with pytest.raises(ValueError):
+        network.make_step(network.load(), 1, "f64+cableds")
+
+
+def test_double_single_primitives():
+    """ds.py in interpret mode's operations, under jit: the error-free sums and products are exact (a product
+    contracted into a sum breaks them), and add / sub / mul / div / expm1 are good to about 2^-46."""
+    from fleming_twin import ds
+    o, rng, n = ds.CPU, np.random.default_rng(0), 20000
+    a32 = (rng.standard_normal(n) * 10.0 ** rng.uniform(-3, 3, n)).astype(np.float32)
+    b32 = rng.standard_normal(n).astype(np.float32)
+    s, e = jax.jit(lambda x, y: ds.two_sum(o, x, y))(a32, b32)
+    p, q = jax.jit(lambda x, y: ds.two_prod(o, x, y))(a32, b32)
+    A, B = a32.astype(float), b32.astype(float)
+    assert np.array_equal(np.asarray(s, float) + np.asarray(e, float), A + B)
+    assert np.array_equal(np.asarray(p, float) + np.asarray(q, float), A * B)
+    pair = lambda x: tuple(jnp.asarray(h) for h in ds.split_array(x))
+    val = lambda d: np.asarray(d[0], float) + np.asarray(d[1], float)
+    x, y = rng.uniform(-100, 60, n), 10.0 ** rng.uniform(-6, 2, n) * rng.choice([-1, 1], n)
+    near = x * (1 + rng.choice([-1, 1], n) * 10.0 ** rng.uniform(-9, -0.3, n))
+    r = -10.0 ** rng.uniform(-3, np.log10(0.76), n)
+    k, deg = ds.expm1_plan(0.76)
+    X, Y, NEAR, R = pair(x), pair(y), pair(near), pair(r)
+    got = jax.jit(lambda X, Y, NEAR, R: (ds.add(o, X, Y), ds.sub(o, X, NEAR), ds.mul(o, X, Y), ds.div(o, Y, X),
+                                         ds.expm1(o, R, k, deg)))(X, Y, NEAR, R)
+    xv, yv, nv, rv = val(X), val(Y), val(NEAR), val(R)
+    for g, want in zip(got, (xv + yv, xv - nv, xv * yv, yv / xv, np.expm1(rv))):
+        assert np.max(np.abs(val(g) - want) / np.abs(want)) < 2.0 ** -44
+
+
+@pytest.mark.parametrize("lanes", [100])
+def test_double_single_cable_step_matches_float64_kernel(lanes):
+    """f64+cableds: the double-single kernel against the float64 kernel from a random state (both in
+    interpret mode off a GPU). One step ~5e-13 mV apart (measured); 20 steps, as the cells spike, within
+    1e-10 mV. Rows the kernel doesn't integrate stay put, as in the float64 kernel."""
+    from fleming_twin import kernels
+    rng = np.random.default_rng(1)
+    s = cable.init(-65.0, -68.0, lanes, jnp.float64)
+    s = {k: v + jnp.asarray(rng.normal(0, 5 if k == "v" else 0.01, v.shape)) for k, v in s.items()}
+    i_s = jnp.asarray(rng.normal(0.2, 0.1, lanes)); gA = jnp.asarray(rng.uniform(0, 0.01, lanes))
+    gG = jnp.asarray(rng.uniform(0, 0.01, lanes)); ve = jnp.asarray(rng.normal(0, 20, (11, lanes)))
+    a = jax.jit(lambda s: kernels.cable_step(s, i_s, gA, gG, ve, 0.01))
+    b = jax.jit(lambda s: kernels.cable_step(s, i_s, gA, gG, ve, 0.01, cable_ds=True))
+    live = {k: kernels.LIVE.get(k, slice(None)) for k in s}
+    diff = lambda sa, sb, keys: max(float(jnp.max(jnp.abs(sa[k][live[k]] - sb[k][live[k]]))) for k in keys)
+    sa, sb = a(s), b(s)
+    assert sb["v"].dtype == jnp.float64
+    assert diff(sa, sb, ["v"]) < 1e-11 and diff(sa, sb, [k for k in s if k != "v"]) < 1e-13
+    for _ in range(19):
+        sa, sb = a(sa), b(sb)
+    assert diff(sa, sb, ["v"]) < 1e-10
+    for k, rows in kernels.LIVE.items():
+        assert np.array_equal(np.asarray(sb[k])[~rows], np.asarray(s[k])[~rows])
 
 
 def _script_stream(plain, ncalls):
