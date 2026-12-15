@@ -282,3 +282,111 @@ against the first-pass DBS-off runs of the same seeds, except G10, which brings 
   is ruled out (farther on every number that matters).
 - *authors only*: readings matter but the twin can't rank them (none is closer on more than half of
   the numbers that matter), or the question can't be tested on the twin.
+
+### Gap tests: re-score results (G1-G3, dec 15 2026)
+
+`gaptests.py rescore` on the float64 first pass, seeds 0-15 (`runs/table2-f64-gaptests/rescore.txt`,
+`.json`; its first-pass numbers match `selftuning.score()` to 4e-15). Mean over seeds; **bold** =
+matters; ↓ closer to the paper, ↑ farther.
+
+G1, power (uW). Verdict *narrowed*: envelope, Z held at 0.5 kOhm and the commanded mu are ruled
+out; the first pass is closest on 6 of 10.
+
+| | paper | pulse (first pass) | envelope | biphasic (x2) | mean current, squared | s3: Z 0.5 | s3: commanded mu |
+|---|---|---|---|---|---|---|---|
+| s1 ST | 11.0 | 11.8 | **1512** ↑ | **23.6** ↑ | **7.8** ↑ | | |
+| s1 P7 | 6.9 | 6.2 | **791** ↑ | **12.3** ↑ | **4.9** ↑ | | |
+| s1 P10 | 9.3 | 9.6 | **1232** ↑ | **19.2** ↑ | **7.2** ↑ | | |
+| s1 P26 | 28.2 | 17.7 | **2265** ↑ | **35.3** ↓ | **14.3** ↑ | | |
+| s2 ST | 17.9 | 10.3 | **1319** ↑ | **20.6** ↓ | **7.0** ↑ | | |
+| s2 P10 | 6.6 | 5.9 | **760** ↑ | **11.9** ↑ | **4.1** ↑ | | |
+| s2 P40 | 34.8 | 19.4 | **2486** ↑ | **38.8** ↓ | **16.5** ↑ | | |
+| s3 ST | 11.2 | 13.0 | **1666** ↑ | **26.0** ↑ | **15.5** ↑ | **8.0** ↑ | **81.2** ↑ |
+| s3 P10 | 6.2 | 7.2 | **924** ↑ | **14.4** ↑ | **8.0** ↑ | **4.4** ↑ | **46.7** ↑ |
+| s3 P40 | 27.7 | 14.3 | **1833** ↑ | **28.6** ↓ | **17.9** ↓ | **9.2** ↑ | **82.3** ↑ |
+
+No single formula fits: the pulse reading matches the low and middle gains, and doubling it
+(biphasic) matches only the high gains. Every formula scales all controllers alike, so the twin's
+missing power at high gain comes from the amplitudes the closed loop sets, not from (11).
+
+G2, the MSE's error form (MSE %). Verdict *narrowed*: the relative half-wave rectified error is
+closest on 7 of 9 numbers that matter; the absolute signed error is ruled out; sampling the ARV at
+the step's start moves nothing.
+
+| | paper | relative signed (first pass) | relative rectified | absolute signed | absolute rectified |
+|---|---|---|---|---|---|
+| s1 ST | 7.9 | 18.3 | **8.7** ↓ | **100.8** ↑ | **11.1** ↓ |
+| s1 P7 | 20.6 | 50.9 | **45.6** ↓ | **101.7** ↑ | **42.6** ↓ |
+| s1 P10 | 14.9 | 41.5 | **34.5** ↓ | **102.1** ↑ | **31.8** ↓ |
+| s1 P26 | 18.9 | 25.2 | **15.0** ↓ | **103.0** ↑ | **12.8** ↑ |
+| s2 ST | 8.6 | 29.1 | **15.0** ↓ | 29.1 | **15.0** ↓ |
+| s2 P10 | 26.6 | 40.6 | **31.6** ↓ | 40.6 | **31.6** ↓ |
+| s2 P40 | 5.0 | 28.2 | **6.5** ↓ | 28.2 | **6.5** ↓ |
+| s3 ST | 6.5 | 43.8 | **40.9** ↓ | 43.8 | **40.9** ↓ |
+| s3 P10 | 23.0 | 62.5 | 61.3 | 62.5 | 61.3 |
+| s3 P40 | 4.0 | 42.6 | **38.9** ↓ | 42.6 | **38.9** ↓ |
+
+Scenario 1 self-tuning's first-pass 18.3 sits on the text's 17.9 (82.1 % reduction), not on Table 2's
+7.9; every reading that moves it moves it toward 7.9.
+
+G3, the DBS-off reference (MSE %, signed relative). Verdict *narrowed*: per-segment ratios are ruled
+out; dropping 0-10 s from the off run only is "closest" on 6 of 10 by moves of 1-3 points. **No
+reading closes scenario 1's P7/P10 gap**, which needs an off MSE 2.5x (P7) and 2.8x (P10) ours.
+The pooled off reference changes nothing (the off MSE varies 3 % across seeds).
+
+| | paper | first pass | pooled off | per segment | drop 0-10 s, both | drop 0-10 s, off only | s3 / s1's off on s1's targets |
+|---|---|---|---|---|---|---|---|
+| s1 ST | 7.9 | 18.3 | 18.3 | **82.3** ↑ | **16.9** ↓ | **17.2** ↓ | |
+| s1 P7 | 20.6 | 50.9 | 50.9 | **86.7** ↑ | 50.0 | **47.9** ↓ | |
+| s1 P10 | 14.9 | 41.5 | 41.4 | **93.1** ↑ | 40.4 | **38.9** ↓ | |
+| s1 P26 | 18.9 | 25.2 | 25.2 | **112.2** ↑ | 23.8 | 23.7 | |
+| s2 ST | 8.6 | 29.1 | 29.1 | **66.5** ↑ | 28.2 | **27.2** ↓ | |
+| s2 P10 | 26.6 | 40.6 | 40.5 | **70.8** ↑ | 39.8 | **37.9** ↓ | |
+| s2 P40 | 5.0 | 28.2 | 28.2 | **85.5** ↑ | **26.7** ↓ | **26.4** ↓ | |
+| s3 ST | 6.5 | 43.8 | 43.8 | 43.7 | 45.0 | 43.8 | **25.2** ↓ |
+| s3 P10 | 23.0 | 62.5 | 62.5 | 62.4 | **65.0** ↑ | 62.5 | **36.0** ↓ |
+| s3 P40 | 4.0 | 42.6 | 42.6 | 42.5 | **44.7** ↑ | 42.6 | **24.5** ↓ |
+
+Scenario 3 divided by scenario 1's off MSE on scenario 1's own targets (4.2 instead of 2.4) moves
+scenario 3 18-27 points toward the paper. The text ("in each respective scenario") argues for our
+reading. And on the twin, scenario 3's own DBS-off run equals scenario 1's by construction (no
+stimulation, same drive, seed and steady state).
+
+### Gap tests: the paper-only readings and how each is tested
+
+The adopted entries of the frozen paper-only ledger (`pawtrace/fleming2020selftuning/paper-only/first-pass-scored`).
+"Re-score" needs no simulation; "rerun" is in `gaptests_variants.json` (seeds 0-3, one GPU batch,
+`gaptests_queue.sh`, not yet queued) unless marked otherwise.
+
+| ledger id | first-pass reading | alternative the text allows | test | scenarios |
+|---|---|---|---|---|
+| gap.update_period | a call every 20 ms, newest 100 ms ARV | a call per 100 ms epoch | rerun G8 | all |
+| gap.arv_read | newest ARV | mean of the period's ARVs (differs only with a period > 20 ms) | rerun G8 | all |
+| gap.theta_discretization | exact zero-order hold, output then update | Euler | rerun G6 | all, ST |
+| gap.theta0 | 0 | 10, 40 (the fixed gains) | rerun G5 | all, ST |
+| gap.error_normalization | relative error in (9b) and (10) | error in uV | (9b) rerun G7, ST; (10) re-score G2 | all |
+| gap.rectification | half-wave in (9b) | full-wave \|e\| as printed | rerun G4 | all, ST |
+| gap.mu_units | mu (mA) = theta (mA/uV) x1 (uV) | other unit scales | arithmetic: a scale on theta is another fixed gain, as to_uV | all |
+| gap.uV_scale | to_uV 1000 (mV) | 1 or 1e6 | arithmetic: the off ARV lands 1000x from every target (no stimulation, or all at 3 mA); not rerun | all |
+| gap.amplitude_bounds | mu clipped to 0-3 mA | bound the delivered current | rerun, paper-only reading 2 (running) | s3 (s1, s2: same at Z0) |
+| gap.stim_waveform | 130 Hz, 60 us (cited work) | none in the text | power: re-score G1 (biphasic); stimulation: not tested | all |
+| gap.p_law | Eq. 9a with theta fixed | the cited paper's P on the normalized error | rerun, needs new controller code: not in this batch | all, P |
+| gap.s2_bias | low 0.218 nA | 0.212, 0.2195 nA | rerun, done (low-drive study): no move | s2 |
+| dev.s2_drive_levels | high = authors' default bias (26 Hz peak, ~33 spikes/s) | high at ~26 spikes/s (0.2357 nA) | rerun G10 | all |
+| gap.impedance | voltage control | current control | rerun G9 | s3 |
+| gap.timeline | t = 0 at the first call, 2.02 s DBS off before | times from the simulation's start | rerun, needs a runner change: not in this batch | all |
+| gap.repeats | 16 seeds, paired by seed | pooled | re-score G3 | all |
+| gap.mse_error | signed relative error | rectified, absolute | re-score G2 | all |
+| gap.mse_reference | same-seed off; s3 uses s1's off on s3's target | pooled, per segment, windows, s1's targets | re-score G3 | all |
+| gap.pc_idbs | pulse train | envelope, biphasic, mean current, commanded mu | re-score G1 | all |
+| gap.discretization | end-of-step ARV, power held per step | start-of-step ARV | re-score G2 | all |
+| audit.s1_selftuning_mse | Table 2's 7.9 | the text's 17.9 | re-score (paper value), G2 note | s1 |
+| audit.theta_sign | mu = +theta x1 | -theta x1 as in (7a) | not run: with the 0 mA floor it is DBS off | all |
+| audit.table1 | Table 1 as printed | | firing-rate model only, not Table 2 | none |
+
+**Rerun batch** (`gaptests_variants.json`): 51 copies per seed (control 1, G4 3, G5 6, G6 3, G7 3,
+G9 3, G8 20, G10 12 with its own DBS-off runs), 204 for seeds 0-3, in one batch. At the measured
+float64 throughput (0.57 copy-s/s at 104 copies, ~0.7 at 256; interpolated 0.655 at 204) that is
+about 204 x 136 s / 0.655 = 11.8 GPU h. `GAPTESTS_CHUNKS="0:2 2:2"` splits it into two 102-copy
+chunks, about 6.9 h each (13.8 h in all). The control copies rerun scenario 1's first-pass
+self-tuning, and `gaptests.py reruns` reports their difference from the stored runs.
