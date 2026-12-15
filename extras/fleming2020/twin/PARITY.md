@@ -522,3 +522,50 @@ twin-vs-twin search didn't flag (all specs passed OFF B against the float64 twin
 round. Mixed precision may come back later only as a search/training mode (float32 for RL training or
 sweeps that find candidates), with a scorer check that refuses float32 records for anything reported;
 not built yet.
+
+## Double-single cable (dec 15 2026)
+
+### Pre-registration (written and committed before any of its code or runs)
+
+**What.** The maintainers asked for a small double-single spike: the cortical cable kernel does its
+arithmetic in double-single (each value an unevaluated sum of two float32s, kept exact by error-free
+sums and products; about 48 significant bits against float64's 53), while its state stays float64 in
+memory and every other piece of the step stays float64. The cable is 75 % of a float64 step at 256
+copies (§ Speed push, round 2) and the RTX 3070 runs float32 64x faster than float64, so this is the one
+piece where float64-like accuracy could come cheaper. It is a new spec, `f64+cableds`; `f64` stays the
+default, and its build must stay bit-identical to before (`parity/build_ab.py` on the CPU).
+
+**Gates, in order; the first fail stops the spike.** Every gate uses the same code, its commit recorded.
+1. **Speed.** At 256 copies the `f64+cableds` step runs at least 1.5x the `f64` step, timed in the same
+   job (`parity/speed.py`); 96 and 1,024 copies are reported too. Below 1.5x the spike stops here and
+   seeds 32-47 stay sealed: not worth spending the reserve on.
+2. **Step (b) on seed 0** against NEURON, 1.5 s, the GPU kernel: the float64 criterion (§ (b)), t_div(twin,
+   NEURON) >= t_div(NEURON, NEURON + 1e-6 mV), with identical spike counts as float64 had; max |dv| and
+   the step-by-step distance from the float64 twin are reported.
+3. **Batch identity on the GPU** (`parity/batch_identity.py`): 1, 12 and 256 copies, 50,000 steps, every
+   state leaf, LFP sample, spike bin and amplitude bit for bit.
+4. **Table 2 readouts against the float64 twin, seeds 0-15.** The Table 2 design with the first pass's
+   settings (`studies/selftuning.py run`, 208 copies) under `f64+cableds`, against the stored float64
+   first pass (`runs/table2-f64/table2`), paired by seed. For each of the 20 numbers (MSE % and mean
+   power in the 10 cells), |mean over seeds of (cableds - f64)| must be at most 1.5x that number's
+   float64 seed sd (16 seeds; the table in `studies/README.md` § Gap tests). Why 1.5: two chaotic runs
+   of one seed are nearly independent, so with no real effect the mean difference has an sd of about
+   0.35 seed sd; 1.5 seed sd is about 4 standard errors, so a false fail on any of the 20 numbers is
+   under 0.1 %, and a bias of 1.5 seed sd or more is caught. The gap tests' null flip (float64 against
+   float64, seeds 0-3) is reported beside it and decides nothing.
+5. **Held-out judgment, once.** Only if 1-4 pass: the commit is frozen and judged once on the reserve
+   NEURON set, seeds 32-47 (§ Held-out set's design; `runs/neuron-reserve`, kept sealed for the next twin
+   change). Step (c)'s twin design on seeds 32-47 (keys 1000 + s) under `f64+cableds`, then
+   `stats.py compare --held-out-final <commit>`: step (c)'s test, deltas and verdict rules, n = 16 per
+   side, no interim look.
+   - Pass: `f64+cableds` counts as a float64-equivalent mode and may be used for reported results;
+     whether it becomes the default is the maintainers' call.
+   - Fail or inconclusive: the spike stops and float64 stays the only mode. Seeds 32-47 are spent; there
+     is no second try on them.
+6. **Secondary, decides nothing.** After the verdict in 5 is written, the float64 twin on seeds 32-47
+   against the same set (`--held-out-secondary`), reported only: it tells a double-single failure apart
+   from the float64 twin's own spread on these seeds.
+
+The GPU work queues behind the gap tests (twin/studies/README.md § Gap tests), which keep the GPU first.
+Development checks on the CPU (the double-single kernel against the float64 kernel step by step, in
+Pallas' interpret mode) come before gate 1 and judge nothing.
