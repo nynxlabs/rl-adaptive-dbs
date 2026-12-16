@@ -369,11 +369,13 @@ timeout 2700 uv run python extras/fleming2020/plant_smoke.py --out runs/fleming2
 ### Checkpoints
 
 A 130 s run takes 8.5-17 h alone and days side by side, so it saves its state as it goes and
-resumes after a stop (a killed job, a machine restart) instead of starting over. The scenario
+resumes after a stop (a killed job, a machine restart) instead of starting over. The Biswas & An
+2024 runs (`biswas2024_panel.py`, 30 s each) go through the same runner and checkpoint the same
+way; their controllers (open loop, the LIF controllers) save their state too. The scenario
 runner (`adapters/scenarios/fleming2020_selftuning.py`, `run_scenario(..., checkpoints=…)`) does
 this through pawtrace's checkpoint store (`pawtrace.checkpoint`; the pawtrace repo's
 `docs/checkpoints.md`): one lane per run (`<scenario>-<controller>-s<seed>`), a checkpoint every
-10 min of wall time by default (`checkpoint_every_s`, or `checkpoint_every_steps`), the newest 3
+30 min of wall time by default (`checkpoint_every_s`, or `checkpoint_every_steps`), the newest 3
 kept (`checkpoint_keep`), each committed atomically. Under `pawtrace run` they live in its store
 (`runs/<paper>/<panel>/checkpoints/` in the pawtrace project); from `selftuning_panel.py` in
 `<run_dir>/checkpoints/`. A finished run deletes its checkpoints and lists where it resumed in its
@@ -592,7 +594,7 @@ plant runs bounded by default.
   controller histories grow it by about 1.5 KB a step), the plant's and scenario's files under
   0.2 MB. So about 18 MB at the end of a 130 s run (6500 steps), three of them kept. The model
   writes its part in 0.2 s; pawtrace's hash, fsync and rename add about 0.02 s. At the
-  default of one every 10 min of wall time that is well under 0.1% of a run.
+  default of one every 30 min of wall time that is well under 0.1% of a run.
 
 ## Healthy condition: what the authors' code offers
 

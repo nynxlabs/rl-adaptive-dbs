@@ -414,7 +414,7 @@ def run_scenario(
     - `load_only`: never start a run; return the checked saved run, or None if there is none.
     - `checkpoints`: a `pawtrace.checkpoint.Checkpoints` store, or None. When the plant and the
       controller can be checkpointed (`save_checkpoint` / `load_checkpoint`), the run saves its
-      state to lane `<run_id>` as its policy says (default every 10 min of wall time) and, if a
+      state to lane `<run_id>` as its policy says (default every 30 min of wall time) and, if a
       checkpoint with the same settings, seed and plant identity is there, resumes from it
       instead of starting over (`restart`, or a fresh store, deletes it first). A resumed plant
       re-simulates the period that ended at the checkpoint, which must match the saved one
@@ -696,8 +696,8 @@ TABLE2_DEFAULTS: dict[str, Any] = {
     "to_uV": None, "signal_map": {},
     "time_scale": 1.0, "run_dir": "runs/fleming2020selftuning", "run_missing": True,
     # checkpoints (pawtrace.checkpoint): where a stopped run resumes from. Under `pawtrace run`
-    # they go to its store; otherwise to <run_dir>/checkpoints. Every 10 min of wall time by default.
-    "checkpoints": True, "checkpoint_every_s": 600.0, "checkpoint_every_steps": None, "checkpoint_keep": 3,
+    # they go to its store; otherwise to <run_dir>/checkpoints. Every 30 min of wall time by default.
+    "checkpoints": True, "checkpoint_every_s": 1800.0, "checkpoint_every_steps": None, "checkpoint_keep": 3,
 }
 
 

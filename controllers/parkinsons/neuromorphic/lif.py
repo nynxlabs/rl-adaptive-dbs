@@ -39,6 +39,8 @@ paper's text and tables only; the authors released no code. licenses.yaml:
 """
 from __future__ import annotations
 
+import json
+
 from dataclasses import asdict, dataclass
 from typing import Literal
 
@@ -177,3 +179,20 @@ class LifController:
                             fired=fired, dv_dt=dvdt, mu_raw_mA=raw, mu_mA=self.amp)
         self.k += 1
         return StimCommand(amplitude=self.amp)
+
+    # -- checkpoints (pawtrace.checkpoint.Checkpointable)
+    def save_checkpoint(self, path) -> dict:
+        """Everything `act` changes, as JSON (plain floats, so exact); nothing goes to `path`.
+        The controller draws no random numbers, so there's no RNG state to keep."""
+        return {"k": self.k, "amp": self.amp, "x1": self._x1,
+                "last": None if self.last is None else self.last.to_dict(), "settings": self.describe()}
+
+    def load_checkpoint(self, path, state: dict) -> None:
+        """Back to a saved state (in place of `reset`); refuses one saved with other settings."""
+        mine = json.loads(json.dumps(self.describe()))
+        if state.get("settings") != mine:
+            raise ValueError(f"checkpoint of a controller with other settings:\n  then {state.get('settings')}\n  now  {mine}")
+        self.k = int(state["k"])
+        self.amp = float(state["amp"])
+        self._x1 = None if state["x1"] is None else float(state["x1"])
+        self.last = None if state["last"] is None else LifStep(**state["last"])

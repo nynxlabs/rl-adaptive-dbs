@@ -22,13 +22,14 @@ PLANT = {**PLANT_DEFAULTS, "max_duration_s": 30.0,
          "work_root": str(STEADY_STATES.parent / "biswas2024" / "model")}
 
 
-def comparison(config: dict, seed: int) -> dict:
-    """Run (or reuse) every controller of the config through the core runner; return its series."""
+def comparison(config: dict, seed: int, fresh: bool = False) -> dict:
+    """Run (or reuse) every controller of the config through the core runner; return its series.
+    A stopped run resumes from its newest checkpoint unless ``fresh``."""
     config = dict(config or {})
     plant_settings = {**PLANT, **(config.pop("plant", None) or {})}
     from adapters.scenarios.biswas2024 import run_comparison
 
-    return run_comparison(config, int(seed), plant_factory=plant_factory_for(seed, plant_settings))
+    return run_comparison(config, int(seed), plant_factory=plant_factory_for(seed, plant_settings), fresh=fresh)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,14 +42,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default="paper_only")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--only", required=True, metavar="LABEL", help="e.g. off, open_loop, onoff_lif")
+    ap.add_argument("--fresh", action="store_true",
+                    help="start over: delete the run's checkpoints and progress file (default: resume from the newest checkpoint)")
     args = ap.parse_args(argv)
     config = _panel_config(args.panel, args.config)
     plant_settings = {**PLANT, **(config.pop("plant", None) or {})}
-    from adapters.scenarios.biswas2024 import labels_of, run_one
+    from adapters.scenarios.biswas2024 import checkpoint_store, labels_of, run_one
 
     if args.only not in labels_of(config):
         raise SystemExit(f"{args.only} is not a controller of config {args.config!r}: {labels_of(config)}")
-    run_one(args.only, config, args.seed, plant_factory_for(args.seed, plant_settings))
+    factory = plant_factory_for(args.seed, plant_settings)
+    run_one(args.only, config, args.seed, factory, checkpoints=checkpoint_store(config, factory, fresh=args.fresh),
+            fresh=args.fresh)
     return 0
 
 

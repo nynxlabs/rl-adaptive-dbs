@@ -83,6 +83,13 @@ class ConstantAmplitude:
     def act(self, observation: Observation) -> StimCommand:
         return StimCommand(amplitude=self.amplitude_mA)
 
+    def save_checkpoint(self, path) -> dict:     # stateless: only the settings, to refuse a mismatch
+        return {"settings": self.describe()}
+
+    def load_checkpoint(self, path, state: dict) -> None:
+        if state.get("settings") != self.describe():
+            raise ValueError(f"checkpoint of a controller with other settings: {state.get('settings')}")
+
 
 DEFAULTS: dict[str, Any] = {
     "controllers": list(LABELS),
@@ -104,6 +111,9 @@ DEFAULTS: dict[str, Any] = {
     "se_denominator": "uW_pulse",      # gap.se_reading
     "variants": {},                    # extra controllers: label -> overrides of the LIF settings
     "run_dir": "runs/biswas2024", "run_missing": False,
+    # checkpoints (pawtrace.checkpoint): where a stopped run resumes from. Under `pawtrace run`
+    # they go to its store; otherwise to <run_dir>/checkpoints. Every 30 min of wall time by default.
+    "checkpoints": True, "checkpoint_every_s": 1800.0, "checkpoint_every_steps": None, "checkpoint_keep": 3,
 }
 
 _LIF_KEYS = ("tau_m_s", "r_ohm", "i_mA", "law", "decrease", "amp_start_mA", "amplitude_range_mA")
@@ -220,16 +230,30 @@ def _resolve(run_dir: str) -> str:
     return run_dir if run_dir.startswith("/") else str(REPO_ROOT / run_dir)
 
 
+def checkpoint_store(config: Mapping[str, Any], plant_factory: PlantFactory | None, *, fresh: bool = False):
+    """The checkpoint store a config's runs save into (`pawtrace run`'s, else `<run_dir>/checkpoints`),
+    or None when checkpoints are off or nothing will run."""
+    cfg = {**DEFAULTS, **config}
+    if not (cfg["checkpoints"] and cfg["run_missing"] and plant_factory is not None):
+        return None
+    from pawtrace.checkpoint import for_run
+
+    return for_run(default_root=f"{_resolve(str(cfg['run_dir']))}/checkpoints", every_s=cfg["checkpoint_every_s"],
+                   every_steps=cfg["checkpoint_every_steps"], keep=int(cfg["checkpoint_keep"]), fresh=fresh)
+
+
 def run_one(label: str, config: Mapping[str, Any], seed: int, plant_factory: PlantFactory | None, *,
-            load_only: bool = False, progress=None) -> ScenarioResult | None:
-    """Run (or load) one controller's 30 s run; saved as `<run_dir>/<scenario>-<label>-s<seed>.json`."""
+            load_only: bool = False, progress=None, checkpoints=None, fresh: bool = False) -> ScenarioResult | None:
+    """Run (or load) one controller's 30 s run; saved as `<run_dir>/<scenario>-<label>-s<seed>.json`.
+    A stopped run resumes from its newest checkpoint in `checkpoints` (`checkpoint_store`) unless `fresh`."""
     cfg = {**DEFAULTS, **config}
     sc = scenario(float(cfg["duration_s"]), str(cfg["drive"]))
     return run_scenario(plant_factory, make_controller(label, cfg), sc, seed=int(seed),
                         out_dir=_resolve(str(cfg["run_dir"])), run_id=f"{sc.id}-{label}-s{int(seed)}",
                         impedance_mode="current", z0_kohm=Z_E_KOHM, signal_map=dict(cfg["signal_map"]),
                         to_uV=float(cfg["to_uV"]), meta={"paper": "biswas2024", "label": label},
-                        load_only=load_only, progress=progress)
+                        load_only=load_only, progress=progress, restart=fresh and not load_only,
+                        checkpoints=None if load_only else checkpoints)
 
 
 def labels_of(config: Mapping[str, Any]) -> list[str]:
@@ -239,7 +263,7 @@ def labels_of(config: Mapping[str, Any]) -> list[str]:
 
 
 def run_comparison(config: Mapping[str, Any], seed: int, plant_factory: PlantFactory | None = None,
-                   progress=None) -> dict:
+                   progress=None, fresh: bool = False) -> dict:
     """Run or load each controller of `config` (one 30 s run each, seed `seed`); return the series."""
     unknown = set(config) - set(DEFAULTS)
     if unknown:
@@ -248,7 +272,9 @@ def run_comparison(config: Mapping[str, Any], seed: int, plant_factory: PlantFac
     if cfg["run_missing"] and plant_factory is None:
         raise ValueError("run_missing needs a plant_factory")
     labels = labels_of(cfg)
-    results = {lab: run_one(lab, cfg, seed, plant_factory, load_only=not cfg["run_missing"], progress=progress)
+    store = checkpoint_store(cfg, plant_factory, fresh=fresh)
+    results = {lab: run_one(lab, cfg, seed, plant_factory, load_only=not cfg["run_missing"], progress=progress,
+                            checkpoints=store, fresh=fresh)
                for lab in labels}
     return panel_series(results, cfg, labels)
 
