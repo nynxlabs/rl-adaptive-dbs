@@ -417,6 +417,42 @@ scenario 3 18-27 points toward the paper. The text ("in each respective scenario
 reading. And on the twin, scenario 3's own DBS-off run equals scenario 1's by construction (no
 stimulation, same drive, seed and steady state).
 
+### Gap tests: rerun results (G4-G11, dec 16 2026)
+
+`gaptests_queue.sh`, float64, seeds 0-3: two 124-copy batches (30,671 s and 30,602 s on the GPU) and
+G11's 16-copy batch (19,676 s), 22.5 GPU h in all, every rc 0 (`runs/table2-f64-gaptests/reruns.txt`,
+`reruns.json` with every copy's MSE % and power). Each variant is paired by seed with the in-batch
+first-pass control. The verdicts are the pre-registered ones.
+
+**The null flip.** The in-batch control against the stored first pass (the same seeds and settings,
+the pre-speed-push code) lands beyond one first-pass seed sd on 4 of the 20 numbers (s1 self-tuning
+power -0.30, s1 P10 power +0.11, s2 P10 power -0.15, s3 P40 MSE +2.40). With 4 seeds the "matters"
+rule therefore flags about one number in five from chaos alone: a flip that moves a number by under
+about 2 seed sd is within noise. That is reported only; the verdicts below are as pre-registered.
+
+| question | verdict | what moved (variant - control, mean of 4 seeds) |
+|---|---|---|
+| G4 rectification in (9b) | narrowed: first pass closest on 3 of 5 | full-wave doubles self-tuning's power in s1 and s2 (11.5 -> 24.6, 10.2 -> 21.4 uW; paper 11.0, 17.9); MSE within about 2 sd |
+| G5 theta(0) | narrowed: first pass closest on 2 of 3; theta(0) = 10 ruled out | power only, up to +2.1 uW (theta(0) = 40, s1); MSE within noise |
+| G6 theta integrator | settled: no reading matters | Euler moves nothing |
+| G7 the controller's error | settled: first pass closest on all 6; absolute (uV) ruled out | MSE +21 to +27, power -6 to -8 uW |
+| G8 controller timing | narrowed: first pass closest on 10 of 13; 100 ms newest-ARV ruled out | reading the mean ARV per 100 ms raises MSE by 2-7 points; the newest-ARV variant moves MSE by up to 3.7 |
+| G9 scenario 3 impedance | narrowed: current control closest on 4 of 6 | current control roughly halves s3 MSE (self-tuning 44.9 -> 20.3, P10 62.3 -> 34.3, P40 43.9 -> 16.2; paper 6.5, 23.0, 4.0) and multiplies power by 3-4 (45.7, 24.4, 52.2 uW; paper 11.2, 6.2, 27.7) |
+| G10 high drive | narrowed: first pass closest on 16 of 18 | the 26 spikes/s bias raises every MSE by 8-18 points and lowers power by 1-2 uW |
+| G11 scenario 2 settling | settled: first pass closest on the one number that matters; 6 s more ruled out | only s2 P40 MSE moves (+1.75, inside the null flip's range); settling explains none of the gap |
+
+**Readings that move Table 2 by more than its seed spread, beyond the null flip:** the error the
+controller uses (G7, ruled out), the impedance mode (G9) and the amplitude bound (pass 2's reading 2)
+in scenario 3, the high drive level (G10), the rectification in (9b) (G4, self-tuning's power), the
+ARV read per period (G8), and from the re-scores the MSE's error form (G2), the power formula (G1) and
+the DBS-off reference (G3). Within noise: the theta integrator (G6), theta(0) on MSE (G5), scenario 2's
+settling (G11) and its low drive level (0.212 / 0.2195 nA).
+
+**Sizing a full sweep.** The 124-copy batches ran 124 x 138 s simulated in about 30,650 s (0.56
+copy-s per s); at 256 copies the float64 step is about 25 % faster per copy. G4-G10 on all 16 seeds
+(62 copies a seed, 992 copies) would take about 55 GPU h in 248-copy chunks, plus about 6 h for G11 on
+16 seeds: about 60 GPU h at today's float64 speed (extrapolated).
+
 ### Gap tests: the paper-only readings and how each is tested
 
 The adopted entries of the frozen paper-only ledger (`pawtrace/fleming2020selftuning/paper-only/first-pass-scored`).
