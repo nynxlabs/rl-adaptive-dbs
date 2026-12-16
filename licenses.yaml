@@ -49,7 +49,7 @@ components:
     kind: plant
     mode: own
     license: Apache-2.0
-    credit: "Model: Detorakis, Chaillet, Palfi & Senova (2015), Front Neurosci 9:237 (CC BY 4.0). Our implementation, written from the paper."
+    credit: "Model: Detorakis, Chaillet, Palfi & Senova (2015), Front Neurosci 9:237 (CC BY 4.0). Our implementation, written from the paper; the options labelled code.* restate facts read from the authors' code (code.detorakis2015), none of it copied."
     path: plants/parkinsons/detorakis2015/
     spec: detorakis2015
     rights: {license: CC-BY-4.0, ai_tools: allowed}
