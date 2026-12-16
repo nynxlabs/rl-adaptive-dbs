@@ -233,6 +233,45 @@ paper gives no bound and says self-tuning "maintained the LFP beta ARV at the ta
 Both are second-pass candidates. Whether they enter the paper-only pass or a later one is the
 maintainers' call (the freeze decision).
 
+## Paper-only pass 2 (filed dec 15 2026)
+
+The maintainers froze the first pass exactly as scored (tag
+`pawtrace/fleming2020selftuning/paper-only/first-pass-scored`) and asked for the two readings above to
+be filed together as a labelled second paper-only pass. Both are sensitivity readings: neither is
+adopted, and no first-pass number or record changes. Numbers are the mean (sd) over seeds 0-15, the
+headline of this pass (the frozen snapshot's headline was seed 0's; see its errata in the pawtrace
+store, `stages/paper-only--first-pass-scored.errata.md`).
+
+- **Reading 1, half-wave rectified error in the MSE**: a re-score of the first-pass runs
+  (`runs/table2-f64-reading2/rectified-rescore.{txt,json}`); the table is in § Reading the gap above.
+- **Reading 2, scenario 3 bounded on the delivered current**: scenario 3 rerun with the commanded mu
+  bounded at 15 mA (`--mu-max-mA 15`, so it never binds) and the tissue current clipped to 0-3 mA,
+  seeds 0-15 with scenario 1's DBS-off run in the same batch (64 copies, float64, 25,417 s on the GPU;
+  `runs/table2-f64-reading2/s3-current-bound/`, scored by `studies/rescore.py` into
+  `s3-current-bound-rescore.{txt,json}`, every copy matching `selftuning.score()` exactly).
+
+| scenario 3 | self-tuning MSE % | power uW | P10 MSE % | power uW | P40 MSE % | power uW |
+|---|---|---|---|---|---|---|
+| paper | 6.5 | 11.2 | 23.0 | 6.2 | 4.0 | 27.7 |
+| pass 1, signed | 43.8 (1.8) | 13.00 (0.16) | 62.5 (2.2) | 7.21 (0.11) | 42.6 (1.9) | 14.30 (0.06) |
+| pass 1, rectified | 40.9 (1.7) | | 61.3 (2.2) | | 38.9 (1.9) | |
+| reading 2, signed | 25.6 (1.0) | 33.37 (0.60) | 61.4 (1.7) | 7.37 (0.11) | 25.4 (1.0) | 31.36 (0.34) |
+| reading 2, rectified | 19.7 (0.8) | | 60.1 (1.7) | | 19.0 (0.9) | |
+
+With the delivered current bounded, self-tuning and P40 sit at 3 mA in 54 % and 57 % of periods (72 %
+and 75 % in pass 1) and their MSE falls from about 43 % to about 25 % (19-20 % rectified), still 3-5x
+the paper. P40's power, 31.4 uW, comes within 13 % of the paper's 27.7; self-tuning's rises to 33.4 uW
+against the paper's 11.2, 3x. P10 rarely reaches the bound (9 %) and barely moves. So reading 2 fits
+P40's power, not self-tuning's: the paper's self-tuning holds beta near target on far less current than
+the twin needs at high impedance.
+
+**Reported-only outputs** (errata item 4): each copy's four MSE forms (relative and absolute, signed and
+rectified) and the envelope power reading are in the rescore json files. Envelope power is pulse power
+divided by the duty cycle (130 Hz x 60 us), about 128x; G1 ruled it out against the paper's values.
+
+**Scenario 2's low-drive sensitivity** (0.212 and 0.2195 nA, seeds 0-3, `runs/table2-f64/scores/s2-low.txt`):
+§ Table 2 rerun results above; labelled sensitivity, not the headline.
+
 ## Gap tests (pre-registered dec 15 2026)
 
 Written and committed before any number below was computed. Each test flips one paper-only reading
@@ -394,7 +433,7 @@ The adopted entries of the frozen paper-only ledger (`pawtrace/fleming2020selftu
 | gap.rectification | half-wave in (9b) | full-wave \|e\| as printed | rerun G4 | all, ST |
 | gap.mu_units | mu (mA) = theta (mA/uV) x1 (uV) | other unit scales | arithmetic: a scale on theta is another fixed gain, as to_uV | all |
 | gap.uV_scale | to_uV 1000 (mV) | 1 or 1e6 | arithmetic: the off ARV lands 1000x from every target (no stimulation, or all at 3 mA); not rerun | all |
-| gap.amplitude_bounds | mu clipped to 0-3 mA | bound the delivered current | rerun, paper-only reading 2 (running) | s3 (s1, s2: same at Z0) |
+| gap.amplitude_bounds | mu clipped to 0-3 mA | bound the delivered current | rerun, paper-only reading 2 (done: § Paper-only pass 2) | s3 (s1, s2: same at Z0) |
 | gap.stim_waveform | 130 Hz, 60 us (cited work) | none in the text | power: re-score G1 (biphasic); stimulation: not tested | all |
 | gap.p_law | Eq. 9a with theta fixed | the cited paper's P on the normalized error | rerun, needs new controller code: not in this batch | all, P |
 | gap.s2_bias | low 0.218 nA | 0.212, 0.2195 nA | rerun, done (low-drive study): no move | s2 |
