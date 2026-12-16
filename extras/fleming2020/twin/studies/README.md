@@ -457,7 +457,7 @@ copy-s per s); at 256 copies the float64 step is about 25 % faster per copy. G4-
 
 The adopted entries of the frozen paper-only ledger (`pawtrace/fleming2020selftuning/paper-only/first-pass-scored`).
 "Re-score" needs no simulation; "rerun" is in `gaptests_variants.json` (seeds 0-3, one GPU batch,
-`gaptests_queue.sh`, not yet queued) unless marked otherwise.
+`gaptests_queue.sh`, run dec 15-16: § rerun results above) unless marked otherwise.
 
 | ledger id | first-pass reading | alternative the text allows | test | scenarios |
 |---|---|---|---|---|
