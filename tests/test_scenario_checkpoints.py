@@ -142,3 +142,17 @@ def test_leftover_checkpoints_of_a_finished_run_are_deleted(tmp_path):
     assert checkpoint_dirs(ck)
     res = run_scenario(factory, ctrl(), SC, seed=0, out_dir=out, run_id="run", checkpoints=store(ck), reuse=True)
     assert res.complete and not checkpoint_dirs(ck)
+
+
+class NoCheckpointsMock(MockPlant):
+    """A plant that says at start it can't save checkpoints (a model built without the accessors)."""
+    checkpoint_problem = "no accessors: re-run install.sh"
+
+
+def test_a_plant_that_cant_checkpoint_stops_the_run_at_the_start(tmp_path):
+    with pytest.raises(RuntimeError, match="no accessors"):
+        run_scenario(lambda drive: NoCheckpointsMock(MockConfig(), seed=0), ctrl(), SC, seed=0,
+                     out_dir=tmp_path / "out", run_id="run", checkpoints=store(tmp_path / "ck"))
+    res = run_scenario(lambda drive: NoCheckpointsMock(MockConfig(), seed=0), ctrl(), SC, seed=0,
+                       out_dir=tmp_path / "out2", run_id="run")   # without checkpoints it runs
+    assert res.complete

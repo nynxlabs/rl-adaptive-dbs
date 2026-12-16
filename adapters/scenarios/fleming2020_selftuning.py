@@ -518,6 +518,10 @@ def run_scenario(
             controller.reset(controller_seed(seed))
             beta = obs.latest(beta_name)
             mu = 0.0
+        problem = getattr(plant, "checkpoint_problem", None) if lane is not None else None
+        if problem:   # fail now, not after hours of a run that can't save
+            raise RuntimeError(f"{rid}: checkpoints are on but the plant can't save them: {problem} "
+                               "(checkpoints=False runs without them)")
         for k in range(k0, n):
             if lane is not None and k < n - 1 and lane.due(k):
                 pend = lane.begin(k)

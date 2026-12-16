@@ -27,9 +27,12 @@ find "$PYNN" -name '__pycache__' -prune -exec rm -rf {} +
 
 # Ours: accessors on PyNN's VecStim (the spike sources), so a checkpoint can save and put back
 # where each one is in its spike train (stepper.py § Checkpoints). Functions only: the
-# mechanism's state and behaviour are unchanged.
-if ! grep -q 'fleming2020 checkpoint accessors' "$PYNN/neuron/nmodl/vecstim.mod"; then
-    cat >> "$PYNN/neuron/nmodl/vecstim.mod" <<'NMODL'
+# mechanism's state and behaviour are unchanged. uv hardlinks installed files to its cache and
+# to other environments, so we write a new file and rename it into place, never edit in place.
+VECSTIM="$PYNN/neuron/nmodl/vecstim.mod"
+if ! grep -q 'fleming2020 checkpoint accessors' "$VECSTIM"; then
+    cp "$VECSTIM" "$VECSTIM.new"
+    cat >> "$VECSTIM.new" <<'NMODL'
 
 : fleming2020 checkpoint accessors (rl-adaptive-dbs extras/fleming2020/install.sh)
 FUNCTION get_index() {
@@ -43,6 +46,7 @@ PROCEDURE set_state(i, e (ms)) {
     etime = e
 }
 NMODL
+    mv -f "$VECSTIM.new" "$VECSTIM"
 fi
 
 # Step 2: compile mechanisms

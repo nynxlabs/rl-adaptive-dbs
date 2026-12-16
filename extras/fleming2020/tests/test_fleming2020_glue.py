@@ -477,3 +477,47 @@ print(out[True] == straight, out[False] == straight)
                          timeout=120, cwd=HERE)
     assert res.returncode == 0, res.stderr
     assert res.stdout.split()[-2:] == ["True", "False"], res.stdout
+
+
+def test_a_restored_spike_source_keeps_its_place_only_with_set_state():
+    """One PyNN VecStim, saved mid-train and restored the way a resume does it (the script re-plays
+    every source after the restore): with set_state the spikes after the restore match the
+    unbroken run; without it the re-play queues the next spike a second time."""
+    pytest.importorskip("neuron")
+    pynn = pytest.importorskip("pyNN")
+    lib = Path(pynn.__file__).parent / "neuron" / "nmodl" / "x86_64" / ".libs" / "libnrnmech.so"
+    if not lib.exists():
+        pytest.skip("PyNN mechanisms not compiled (run install.sh)")
+    code = r'''
+import sys
+from neuron import h
+h.load_file("stdrun.hoc")
+h.nrn_load_dll(sys.argv[1])
+times = h.Vector([3.3, 7.1, 7.9, 12.4, 15.05, 21.7, 22.2, 30.6])
+vs = h.VecStim()
+if not hasattr(vs, "set_state"):
+    print("NOACCESSORS"); sys.exit(0)
+vs.play(times)
+out = h.Vector(); nc = h.NetCon(vs, None); nc.record(out)
+h.dt = 0.025
+h.finitialize(-65)
+h.continuerun(10.0)
+ss = h.SaveState(); ss.save(); place = (vs.get_index(), vs.get_etime())
+h.continuerun(40.0)
+straight = [x for x in out if x > 10.0]
+res = {}
+for put_back in (True, False):
+    h.finitialize(-65); ss.restore(); out.resize(0)
+    vs.play(times)                      # as the script does after loading a state
+    if put_back:
+        vs.set_state(*place)
+    h.continuerun(40.0)
+    res[put_back] = [x for x in out if x > 10.0]
+print("RESULT", res[True] == straight, res[False] == straight)
+'''
+    res = subprocess.run([sys.executable, "-c", code, str(lib)], capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stderr
+    if "NOACCESSORS" in res.stdout:
+        pytest.skip("PyNN's VecStim has no checkpoint accessors (run install.sh)")
+    line = next(l for l in res.stdout.splitlines() if l.startswith("RESULT"))
+    assert line.split()[1:] == ["True", "False"], res.stdout

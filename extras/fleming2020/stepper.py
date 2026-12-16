@@ -215,6 +215,19 @@ def _current_source_state():
     return arrays, {"n": len(_current_sources()), "step": steps, "computed_sha256": digest.hexdigest()}
 
 
+def checkpoint_problem(bounded: bool):
+    """Why this model process couldn't save a checkpoint, or None: told to the plant at hello, so
+    a run that wants checkpoints stops at the start instead of running hours without any."""
+    if not bounded:
+        return "an unbounded run can't be checkpointed (bounded=True)"
+    if os.environ.get("FLEMING_PLAY_EVERY_RUN") == "1":
+        return "FLEMING_PLAY_EVERY_RUN=1 runs can't be checkpointed (stepper.play_current_sources_once)"
+    sources = _vecstims()   # the network is built by hello; never create one here (it would join the model)
+    if sources and not hasattr(sources[0], "set_state"):
+        return "PyNN's VecStim has no checkpoint accessors: re-run extras/fleming2020/install.sh"
+    return None
+
+
 def _vecstims():
     return list(_h().List("VecStim"))
 
@@ -297,7 +310,7 @@ class Stepper:
                    "dbs": {"frequency_hz": 130.0, "pulse_width_ms": 0.06, "max_mA": MAX_MA},
                    "cortical_bias_nA": {"script": self.script_bias, "low": LOW_BIAS_NA, "now": self.bias},
                    "drive": self.drive, "bounded": bounded, "beta": BETA_DESCRIPTION,
-                   "resumed_from_call": self.resumed_k})
+                   "resumed_from_call": self.resumed_k, "checkpoint_problem": checkpoint_problem(bounded)})
 
     # wire
     def send(self, msg: dict) -> None:

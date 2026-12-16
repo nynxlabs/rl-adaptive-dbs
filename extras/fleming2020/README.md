@@ -437,8 +437,10 @@ belonged to the stopped process; the script re-plays every source right after lo
 new train: at its next 1 ms ping it restarts at the first spike after now and queues it, next to
 the pending one the restore brought back, and the train runs doubled from there. So `install.sh`
 adds two accessors to PyNN's `vecstim.mod` (functions only: the mechanism's state and behaviour
-are unchanged), a checkpoint saves each source's place, and a resume puts it back after the
-re-play. (Without that, a resumed run matched the unbroken one for two controller periods and
+are unchanged; written as a new file, since uv hardlinks installed files to its cache), a
+checkpoint saves each source's place, and a resume puts it back after the re-play. A model built
+without them says so when it starts, and a run that wants checkpoints stops there instead of
+running for hours unable to save one. (Without that, a resumed run matched the unbroken one for two controller periods and
 then drifted, about 2e-4 relative in beta ARV by the third.)
 
 **Recorders keep their grid.** After a `SaveState` restore mid-run, 0.5 ms recorders sample at
@@ -455,8 +457,8 @@ a restore they hold what `finitialize` gave them, so the first step after a resu
 values: the 100 thalamic cells drifted (0.25 mV after one controller period, 0.43 mV after two),
 while the STN-side observations still matched bit for bit. So a resume calls each mechanism's own
 `settables` with the restored voltage (`stepper.recompute_carried_assigned`), which gives the
-values the unbroken run had. A test scans the authors' `.mod` files for this pattern, so a model
-change that adds one fails instead of drifting, and another restores a single thalamic cell with
+values the unbroken run had. A test scans the authors' `.mod` files for this pattern (a value read
+directly in BREAKPOINT), so a model change that adds one there fails instead of drifting, and another restores a single thalamic cell with
 and without the recompute (identical to the unbroken run with it, different without). The
 authors' own steady-state load has the same one-step glitch, at t = 6000 ms; we keep it, as
 published, in both unbroken and resumed runs.

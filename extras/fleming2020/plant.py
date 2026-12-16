@@ -389,6 +389,13 @@ class FlemingPlant:
         return StepResult(Observation(t0, self.t_s, values, {s.name: s for s in SIGNALS}), Pulses.concat(pulses), stim)
 
     # -- checkpoints (pawtrace.checkpoint.Checkpointable; the scenario runner drives them) -------------
+    @property
+    def checkpoint_problem(self) -> str | None:
+        """Why this plant can't save checkpoints, or None (the model process says so at hello)."""
+        if not self.bounded:
+            return "checkpoints need a bounded plant (bounded=True)"
+        return (self.hello or {}).get("checkpoint_problem")
+
     def checkpoint_next_step(self, path: str | Path) -> None:
         """Have the next ``step`` end with a checkpoint in ``path``: the model process saves its
         state into ``path/model`` at the end of the step's last controller call (stepper.py
