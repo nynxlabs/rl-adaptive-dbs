@@ -455,10 +455,23 @@ def reruns(a):
     for q in sorted(groups, key=lambda q: (len(q), q)):
         out[q] = print_question(TITLES.get(q, q) + " [paired by seed with the in-batch first-pass control]",
                                 dict(groups[q]))
+    # every copy's own numbers (the control included), for record imports: MSE % of its own DBS-off run
+    # (the variant's own where it has one, else the in-batch control's), pulse power
+    copies = []
+    for (v, sid, low, ctrl, s), c in sorted(var.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][3], kv[0][4])):
+        if ctrl == "off":
+            continue
+        src = st.OFF_FROM.get(sid, sid)
+        own = next((k for k in var if k[0] == v and k[1] == src and k[3] == "off" and k[4] == s), None)
+        if own is None and (v != st.FIRST_PASS and DRIVE_KEYS & set(sets.get(v, {}))):
+            raise SystemExit("variant %s changes the drive but has no DBS-off run of its own (%s seed %d)" % (v, src, s))
+        off = var[own] if own else control(src, "off", s, v)
+        copies.append(dict(variant=v, scenario=sid, low_nA=low, controller=ctrl, seed=s,
+                           relative_signed=mse(c, off, sid), power_uW=power(c), chunk=c["chunk"]))
     if a.json:
         with open(a.json, "w") as fh:
             json.dump(dict(out=a.out, first=a.first, periods=m, baseline="in-batch first-pass control",
-                           null_flip=null, questions=out), fh, indent=1)
+                           null_flip=null, questions=out, copies=copies), fh, indent=1)
 
 
 def main():
