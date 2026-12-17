@@ -21,10 +21,12 @@
 # Launch for it (about 36 GPU h extrapolated, so a 50 h limit; absolute paths, since this script cd's into
 # its own worktree, which has no runs):
 #   J=<fleming-jax worktree>/extras/fleming2020/twin/runs
-#   GAPTESTS_DTYPE=f64+cableds GAPTESTS_CHUNKS="4:4 8:4 12:4 0:4" GAPTESTS_SETTLE=0:16 GAPTESTS_LIMIT=11h \
-#   GAPTESTS_SCORE_EACH=1 GAPTESTS_OUT=$J/table2-ds-gapsweep/reruns GAPTESTS_FIRST=$J/table2-f64/table2 \
-#   GAPTESTS_VERDICT=$J/verdict-c/f64.json scruff --bg --gpu --research --priority low --time-limit 50h \
-#     -n fleming-gapsweep bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
+#   scruff --bg --gpu --research --priority low --time-limit 50h -n fleming-gapsweep env \
+#     GAPTESTS_DTYPE=f64+cableds "GAPTESTS_CHUNKS=4:4 8:4 12:4 0:4" GAPTESTS_SETTLE=0:16 GAPTESTS_LIMIT=11h \
+#     GAPTESTS_SCORE_EACH=1 GAPTESTS_OUT=$J/table2-ds-gapsweep/reruns GAPTESTS_FIRST=$J/table2-f64/table2 \
+#     GAPTESTS_VERDICT=$J/verdict-c/f64.json bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
+# (`env` inside the command: scruff passes no GAPTESTS_* from the caller's environment; without them the
+# script runs its defaults, and here refuses the missing relative paths.)
 # Pauses: `scruff timeout` stops its clock while scruff pauses the job.
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
