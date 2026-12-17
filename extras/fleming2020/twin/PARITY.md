@@ -569,3 +569,30 @@ default, and its build must stay bit-identical to before (`parity/build_ab.py` o
 The GPU work queues behind the gap tests (twin/studies/README.md § Gap tests), which keep the GPU first.
 Development checks on the CPU (the double-single kernel against the float64 kernel step by step, in
 Pallas' interpret mode) come before gate 1 and judge nothing.
+
+### Results: gates 1-3 pass (dec 16 2026)
+
+One GPU job at 97dbaeb (`parity/ds_gate.sh`, `runs/ds-gate/gate-1/summary.txt`).
+
+- **Smoke.** The kernel compiles; 20 steps on the GPU are bit-identical to Pallas' interpret mode on the
+  CPU; the first step is 4.6e-13 mV from the float64 kernel (gates 3.4e-15), 1.0e-9 mV after 200 steps.
+- **Gate 1, speed: pass.** sim ms/s summed over copies, both specs in the same job:
+
+  | Copies | f64 | f64+cableds | ratio |
+  |---|---|---|---|
+  | 96 | 525 | 935 | 1.78x |
+  | 256 | 186 | 1,114 | 5.99x |
+  | 1,024 | 580 | 1,022 | 1.76x |
+
+  The pre-registered ratio at 256 copies is 5.99x, but that job's float64 time at 256 copies is an
+  outlier: round 2 measured 709 sim ms/s there (§ Speed push, round 2), and this job's own 96- and
+  1,024-copy rows are 525 and 580. Against round 2's 709 the ratio at 256 copies is 1.57x; the 96- and
+  1,024-copy ratios are 1.78x and 1.76x. Every reading clears 1.5x; the honest figure is about 1.6-1.8x.
+- **Gate 2, step (b) on seed 0: pass.** No divergence from NEURON in 1.5 s (as the float64 twin in the
+  same job), spike counts identical to NEURON's and to the float64 twin's, max |dv| 3.47e-6 mV, LFP
+  7.4e-10 relative. Step by step from the float64 twin over 150,000 steps: rasters identical, LFP
+  identical, voltages within 9.7e-8 mV (cortical cells only).
+- **Gate 3, batch identity on the GPU: pass.** 1, 12 and 256 copies, 50,000 steps, bit for bit.
+
+Gate 4 (Table 2 against the float64 twin, seeds 0-15) runs next: `parity/ds_table2.sh` (the run) and
+`parity/ds_table2.py` (the comparison, checked to give zero differences on identical inputs).
