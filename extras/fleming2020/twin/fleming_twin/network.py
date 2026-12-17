@@ -193,9 +193,12 @@ def make_step(topo: Topology, B, dtype=jnp.float64, solve=None, record_spikes=Fa
 
     ``dtype``: a dtype, or a per-piece precision (``precision.parse``). A value read by another piece is
     cast to the reader's dtype where it's read (a no-op when they agree, as everywhere in a uniform spec)."""
+    prec = precision.as_precision(dtype)
+    if prec.cable_ds and cable_step is None:  # cable.step is float64: it would drop the double-single silently
+        raise ValueError("precision %s: pass the double-single cable kernel as cable_step "
+                         "(functools.partial(kernels.cable_step, cable_ds=True))" % prec.name)
     solve = solve or cable.thomas
     cable_step = cable_step or (lambda *a: cable.step(*a, solve=solve))
-    prec = precision.as_precision(dtype)
     d_cab, d_syn, d_lfp = prec["cable"], prec["syn"], prec["lfp"]
     f = lambda a: jnp.asarray(a, d_syn)
     proj = topo.proj

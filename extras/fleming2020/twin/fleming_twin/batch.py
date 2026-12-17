@@ -21,6 +21,8 @@ per copy, a new amplitude per copy.
 """
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 import jax
 import jax.numpy as jnp
@@ -172,7 +174,9 @@ class Twin:
     played (ledger port.no_membrane_noise_after_restore).
 
     ``dtype``: a dtype, or a per-piece precision (``precision.parse``, e.g. ``"f32+lfp64"``), in ``prec``.
-    ``dtype`` is then the ``input`` piece's: the noise, bias and DBS waveform the copies are given."""
+    ``dtype`` is then the ``input`` piece's: the noise, bias and DBS waveform the copies are given.
+    ``kernel``: ``auto`` (the Pallas cable kernel on a GPU, plain JAX elsewhere; ``f64+cableds`` always
+    takes the kernel, in interpret mode off a GPU), ``pallas`` or ``xla``."""
 
     def __init__(self, keys, dtype=jnp.float64, state=None, topo=None, kernel="auto", bias_nA=None,
                  noise_until_ms=None):
@@ -181,8 +185,11 @@ class Twin:
         self.prec = precision.as_precision(dtype)
         self.dtype = self.prec["input"]
         self.topo = topo or network.load()
-        if kernel == "auto":
-            kernel = "pallas" if jax.default_backend() == "gpu" else "xla"
+        if kernel == "auto":  # the double-single cable exists only as the kernel (off a GPU: interpret mode)
+            kernel = "pallas" if jax.default_backend() == "gpu" or self.prec.cable_ds else "xla"
+        if kernel != "pallas" and self.prec.cable_ds:
+            raise ValueError("precision %s: the double-single cable runs only in the Pallas kernel (kernel=%r)" % (
+                self.prec.name, kernel))
         self.kernel = kernel
         st = state if state is not None else network.init_state(B, self.prec)
         self.state = jax.tree.map(lambda a: jnp.array(a, copy=True), st)  # own buffers: chunks donate them
@@ -191,7 +198,7 @@ class Twin:
         cs = None
         if kernel == "pallas":
             from . import kernels
-            cs = kernels.cable_step
+            cs = functools.partial(kernels.cable_step, cable_ds=self.prec.cable_ds)
         self._step = network.make_step(self.topo, B, self.prec, cable_step=cs)
         self._chunks = {}
         self.n = int(self.state["n"])

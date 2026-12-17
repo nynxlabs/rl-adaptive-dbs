@@ -522,3 +522,115 @@ twin-vs-twin search didn't flag (all specs passed OFF B against the float64 twin
 round. Mixed precision may come back later only as a search/training mode (float32 for RL training or
 sweeps that find candidates), with a scorer check that refuses float32 records for anything reported;
 not built yet.
+
+## Double-single cable (dec 15 2026)
+
+### Pre-registration (written and committed before any of its code or runs)
+
+**What.** The maintainers asked for a small double-single spike: the cortical cable kernel does its
+arithmetic in double-single (each value an unevaluated sum of two float32s, kept exact by error-free
+sums and products; about 48 significant bits against float64's 53), while its state stays float64 in
+memory and every other piece of the step stays float64. The cable is 75 % of a float64 step at 256
+copies (§ Speed push, round 2) and the RTX 3070 runs float32 64x faster than float64, so this is the one
+piece where float64-like accuracy could come cheaper. It is a new spec, `f64+cableds`; `f64` stays the
+default, and its build must stay bit-identical to before (`parity/build_ab.py` on the CPU).
+
+**Gates, in order; the first fail stops the spike.** Every gate uses the same code, its commit recorded.
+1. **Speed.** At 256 copies the `f64+cableds` step runs at least 1.5x the `f64` step, timed in the same
+   job (`parity/speed.py`); 96 and 1,024 copies are reported too. Below 1.5x the spike stops here and
+   seeds 32-47 stay sealed: not worth spending the reserve on.
+2. **Step (b) on seed 0** against NEURON, 1.5 s, the GPU kernel: the float64 criterion (§ (b)), t_div(twin,
+   NEURON) >= t_div(NEURON, NEURON + 1e-6 mV), with identical spike counts as float64 had; max |dv| and
+   the step-by-step distance from the float64 twin are reported.
+3. **Batch identity on the GPU** (`parity/batch_identity.py`): 1, 12 and 256 copies, 50,000 steps, every
+   state leaf, LFP sample, spike bin and amplitude bit for bit.
+4. **Table 2 readouts against the float64 twin, seeds 0-15.** The Table 2 design with the first pass's
+   settings (`studies/selftuning.py run`, 208 copies) under `f64+cableds`, against the stored float64
+   first pass (`runs/table2-f64/table2`), paired by seed. For each of the 20 numbers (MSE % and mean
+   power in the 10 cells), |mean over seeds of (cableds - f64)| must be at most 1.5x that number's
+   float64 seed sd (16 seeds; the table in `studies/README.md` § Gap tests). Why 1.5: two chaotic runs
+   of one seed are nearly independent, so with no real effect the mean difference has an sd of about
+   0.35 seed sd; 1.5 seed sd is about 4 standard errors, so a false fail on any of the 20 numbers is
+   under 0.1 %, and a bias of 1.5 seed sd or more is caught. The gap tests' null flip (float64 against
+   float64, seeds 0-3) is reported beside it and decides nothing.
+5. **Held-out judgment, once.** Only if 1-4 pass: the commit is frozen and judged once on the reserve
+   NEURON set, seeds 32-47 (§ Held-out set's design; `runs/neuron-reserve`, kept sealed for the next twin
+   change). Step (c)'s twin design on seeds 32-47 (keys 1000 + s) under `f64+cableds`, then
+   `stats.py compare --held-out-final <commit>`: step (c)'s test, deltas and verdict rules, n = 16 per
+   side, no interim look.
+   - Pass: `f64+cableds` counts as a float64-equivalent mode and may be used for reported results;
+     whether it becomes the default is the maintainers' call.
+   - Fail or inconclusive: the spike stops and float64 stays the only mode. Seeds 32-47 are spent; there
+     is no second try on them.
+6. **Secondary, decides nothing.** After the verdict in 5 is written, the float64 twin on seeds 32-47
+   against the same set (`--held-out-secondary`), reported only: it tells a double-single failure apart
+   from the float64 twin's own spread on these seeds.
+
+The GPU work queues behind the gap tests (twin/studies/README.md § Gap tests), which keep the GPU first.
+Development checks on the CPU (the double-single kernel against the float64 kernel step by step, in
+Pallas' interpret mode) come before gate 1 and judge nothing.
+
+### Results: gates 1-3 pass (dec 16 2026)
+
+One GPU job at 97dbaeb (`parity/ds_gate.sh`, `runs/ds-gate/gate-1/summary.txt`).
+
+- **Smoke.** The kernel compiles; 20 steps on the GPU are bit-identical to Pallas' interpret mode on the
+  CPU; the first step is 4.6e-13 mV from the float64 kernel (gates 3.4e-15), 1.0e-9 mV after 200 steps.
+- **Gate 1, speed: pass.** sim ms/s summed over copies, both specs in the same job:
+
+  | Copies | f64 | f64+cableds | ratio |
+  |---|---|---|---|
+  | 96 | 525 | 935 | 1.78x |
+  | 256 | 186 | 1,114 | 5.99x |
+  | 1,024 | 580 | 1,022 | 1.76x |
+
+  The pre-registered ratio at 256 copies is 5.99x, but that job's float64 time at 256 copies is an
+  outlier: round 2 measured 709 sim ms/s there (§ Speed push, round 2), and this job's own 96- and
+  1,024-copy rows are 525 and 580. Against round 2's 709 the ratio at 256 copies is 1.57x; the 96- and
+  1,024-copy ratios are 1.78x and 1.76x. Every reading clears 1.5x; the honest figure is about 1.6-1.8x.
+- **Gate 2, step (b) on seed 0: pass.** No divergence from NEURON in 1.5 s (as the float64 twin in the
+  same job), spike counts identical to NEURON's and to the float64 twin's, max |dv| 3.47e-6 mV, LFP
+  7.4e-10 relative. Step by step from the float64 twin over 150,000 steps: rasters identical, LFP
+  identical, voltages within 9.7e-8 mV (cortical cells only).
+- **Gate 3, batch identity on the GPU: pass.** 1, 12 and 256 copies, 50,000 steps, bit for bit.
+
+Gate 4 (Table 2 against the float64 twin, seeds 0-15) runs next: `parity/ds_table2.sh` (the run) and
+`parity/ds_table2.py` (the comparison, checked to give zero differences on identical inputs).
+
+### Results: gate 4 passes; frozen for the held-out judgment (dec 17 2026)
+
+`parity/ds_table2.sh` at f63a6ee (twin code as 97dbaeb): Table 2 under `f64+cableds` on seeds 0-15, 208
+copies in one batch, 24,378 s on the GPU (6.8 h; the float64 first pass took about 13.8 h for the same
+16 seeds after the speed push). Against the stored float64 first pass, paired by seed
+(`runs/ds-gate/table2.gate4.txt`): every one of the 20 numbers is inside 1.5x its seed sd. The largest
+relative to its bound: s3 P40 power -0.050 uW (bound 0.087), s3 self-tuning MSE +1.02 (2.72), s1 P10
+MSE +1.20 (3.06); the rest are under half their bound. **Gate 4: pass.**
+
+**Frozen:** spec `f64+cableds`, twin code at 97dbaeb. It goes to the one held-out judgment on seeds 32-47
+(`parity/ds_heldout.sh`, which refuses if the twin code differs from 97dbaeb), then the float64
+secondary on the same seeds.
+
+### Results: gate 5 passes, the held-out judgment (dec 17 2026)
+
+`parity/ds_heldout.sh` at 3eb119f (twin code as 97dbaeb, checked by the script): step (c)'s twin design
+under `f64+cableds` on seeds 32-47, judged once against the reserve NEURON set
+(`runs/neuron-reserve/c`) with `stats.py compare --held-out-final 97dbaeb`, n = 16 per side
+(`runs/ds-gate/heldout/f64+cableds/verdict.txt`). The run took 1,059 s for 32 copies.
+
+- **Gate 5, held-out judgment: pass.** All 25 primary metrics pass: the 90 % CI of every difference
+  sits inside its delta. Closest to the bound (largest CI end / delta): OL B 0.76, OL B_ctrl 0.65,
+  OFF B 0.62, CL cortical soma rate 0.62. The reported-only numbers (MSE %, beta PSD) all have CIs
+  that include zero.
+- **Gate 6, float64 secondary (decides nothing): pass**, 25 of 25 on the same seeds
+  (`runs/ds-gate/heldout/f64/verdict.txt`, 1,237 s for 32 copies). Its closest margins are OFF B 0.62,
+  CL cortical soma rate 0.61 and CL P 0.58, so on these seeds double-single sits as close to NEURON as
+  the float64 twin. Its largest margin, OL B 0.76 against float64's 0.54, is within the chaos spread
+  between two twins on the same seeds.
+
+**Outcome, by the pre-registered rule:** `f64+cableds` counts as a float64-equivalent mode and may be
+used for reported results. Whether it becomes the default is the maintainers' call; float64 stays the
+default until they decide. The reserve set (seeds 32-47) is now spent: the next twin change needs a new
+held-out set, pre-registered before it's run.
+
+Speed (gate 1): about 1.6-1.8x float64 at 96, 256 and 1,024 copies (the 5.99x reading at 256 copies
+compares against an outlier float64 time), and 1.17x on this 32-copy job.

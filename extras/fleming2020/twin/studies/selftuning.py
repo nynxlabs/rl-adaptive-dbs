@@ -4,7 +4,7 @@
 
     twin/.venv/bin/python twin/studies/selftuning.py run --root <repo checkout with the selftuning
         controllers> --out DIR [--scenarios s1 s2 s3] [--controllers ...] [--low 0.218 ...]
-        [--seed-start 0] [--seeds 4] [--dtype f32] [--duration-s 130]
+        [--seed-start 0] [--seeds 4] [--dtype f32|f64|f64+cableds] [--duration-s 130]
     twin/.venv/bin/python twin/studies/selftuning.py summary --out DIR
 
 Sensitivity variants (the gap tests, twin/studies/README.md § Gap tests): ``run --set key=JSON ...
@@ -50,6 +50,22 @@ FIRST_PASS = "first-pass"
 CONTROLLER_KEYS = {"tau_theta_s", "sigma", "theta0", "control_period_s", "integrator", "amplitude_range_mA",
                    "error", "rectify", "read", "to_uV", "signal_units", "amplitude_units"}
 RUNNER_KEYS = {"impedance_mode", "z0_kohm", "high_nA", "control_period_s", "read", "settle_s"}
+
+
+DTYPES = ("f32", "f64", "f64+cableds")
+
+
+def dtype_arg(spec):
+    """--dtype: one of DTYPES (a ``mixed:`` prefix is accepted), stored by its canonical name."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from fleming_twin import precision
+    try:
+        name = precision.parse(spec).name
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    if name not in DTYPES:
+        raise argparse.ArgumentTypeError("%s: the Table 2 runs take %s" % (spec, ", ".join(DTYPES)))
+    return name
 
 
 SEAL = "SEALED"
@@ -188,7 +204,7 @@ def run(a):
     import jax
     import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
-    from fleming_twin import batch, network
+    from fleming_twin import batch, network, precision
     seeds = list(range(a.seed_start, a.seed_start + a.seeds))
     if a.sealed:
         seal(a.out)
@@ -202,9 +218,10 @@ def run(a):
         for l in runs_for(fs, scen, ctrls, lows, seeds, borrow):
             labels.append(l)
             vsets.append((name, sets))
-    dtype = jnp.float64 if a.dtype == "f64" else jnp.float32
+    prec = precision.parse(a.dtype)
+    dtype = prec["input"]  # (the noise, bias and DBS waveform; float64 in f64+cableds)
     t0 = time.time()
-    ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), dtype)
+    ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), prec)
     ss.advance_to(int(round(SS_MS / network.DT)))
     print("steady states: %d, %.0f s wall; %d copies" % (ss.B, time.time() - t0, len(labels)), flush=True)
     # one noise key per seed, the same for every scenario, controller and drive
@@ -358,7 +375,8 @@ def main():
     r.add_argument("--low", type=float, nargs="*", default=[0.218], help="low drive (nA), each a set of copies")
     r.add_argument("--seed-start", type=int, default=0)
     r.add_argument("--seeds", type=int, default=4)
-    r.add_argument("--dtype", default="f32", choices=["f32", "f64"])
+    r.add_argument("--dtype", default="f32", type=dtype_arg,
+                   help="f32, f64 or f64+cableds (the double-single cable kernel; PARITY.md § Double-single cable)")
     r.add_argument("--duration-s", type=float, default=130.0)
     r.add_argument("--sealed", action="store_true", help="mark DIR sealed: no scoring until step (c) passes")
     r.add_argument("--mu-max-mA", dest="mu_max_ma", type=float,

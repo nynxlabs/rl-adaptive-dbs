@@ -72,6 +72,18 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   program and warps (`FLEMING_TWIN_BLK`, `FLEMING_TWIN_WARPS`) are settings for timing; the default
   is 64 lanes and 2 warps, the fastest in the round-2 gate's sweep (PARITY.md § Speed push, round 2). `parity/speed_gate.sh` re-runs step (b), compares against an
   earlier build, times the step, sweeps the block shape and checks batch identity, as one GPU job.
+- **Double-single cable (`f64+cableds`, a spike under test):** the same kernel with its arithmetic in
+  double-single, each value a pair of float32s (about 48 significant bits), since the RTX 3070 runs
+  float32 64 times faster than float64 and the cable is ~75 % of a float64 step. The state stays
+  float64 in memory (split on load, rebuilt on store) and the rest of the step stays float64; each row
+  does `_kernel`'s operations in the same order (`kernels._kernel_ds`). The primitives (`ds.py`) are
+  error-free sums and FMA products, so every float32 operation is written so no compiler can fuse a
+  product into a sum: inline PTX with `.rn` on the GPU, products as `fma(a, b, +0)` in interpret mode.
+  It runs only as the kernel (`batch.Twin` takes it even off a GPU, in interpret mode, and refuses
+  `kernel="xla"`). On the CPU it stays within ~5e-13 mV of the float64 kernel after one step (gates
+  ~4e-15), 20-50 times float64's own rounding differences as they grow (`parity/ds_check.py`).
+  Whether it counts as float64 is decided by the pre-registered gates (PARITY.md § Double-single
+  cable), whose GPU part is `parity/ds_gate.sh`; until then `f64` is the twin.
 
 ## Environment
 
