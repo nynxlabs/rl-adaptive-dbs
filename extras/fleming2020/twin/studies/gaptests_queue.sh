@@ -18,6 +18,13 @@
 # The 16-seed sweep (README § Gap tests: the 16-seed sweep, pre-registered dec 17 2026) runs from the
 # feature/fleming-gap-sweep worktree with GAPTESTS_DTYPE=f64+cableds, GAPTESTS_CHUNKS="4:4 8:4 12:4 0:4",
 # GAPTESTS_SETTLE=0:16 and GAPTESTS_OUT/FIRST/VERDICT pointing at the fleming-jax worktree's runs.
+# Launch for it (about 36 GPU h extrapolated, so a 50 h limit; absolute paths, since this script cd's into
+# its own worktree, which has no runs):
+#   J=<fleming-jax worktree>/extras/fleming2020/twin/runs
+#   GAPTESTS_DTYPE=f64+cableds GAPTESTS_CHUNKS="4:4 8:4 12:4 0:4" GAPTESTS_SETTLE=0:16 GAPTESTS_LIMIT=11h \
+#   GAPTESTS_SCORE_EACH=1 GAPTESTS_OUT=$J/table2-ds-gapsweep/reruns GAPTESTS_FIRST=$J/table2-f64/table2 \
+#   GAPTESTS_VERDICT=$J/verdict-c/f64.json scruff --bg --gpu --research --priority low --time-limit 50h \
+#     -n fleming-gapsweep bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
 # Pauses: `scruff timeout` stops its clock while scruff pauses the job.
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
@@ -30,14 +37,25 @@ LIMIT=${GAPTESTS_LIMIT:-16h}
 OUT=${GAPTESTS_OUT:-twin/runs/table2-f64-gaptests/reruns}
 FIRST=${GAPTESTS_FIRST:-twin/runs/table2-f64/table2}
 VERDICT=${GAPTESTS_VERDICT:-twin/runs/verdict-c/f64.json}
+for f in "$FIRST" "$VERDICT"; do [[ -e $f ]] || { echo "missing: $f (relative paths resolve in $(pwd))"; exit 2; }; done
+[[ $OUT == /* || -z ${GAPTESTS_OUT:-} ]] || { echo "GAPTESTS_OUT must be absolute: $OUT"; exit 2; }
+if [[ -z ${GAPTESTS_NO_SETTLE:-} ]]; then  # G11 pairs with the main batches' control, so its seeds must be in CHUNKS
+  for ((s = ${SETTLE%:*}; s < ${SETTLE%:*} + ${SETTLE#*:}; s++)); do
+    hit=; for c in $CHUNKS; do (( s >= ${c%:*} && s < ${c%:*} + ${c#*:} )) && hit=1; done
+    [[ -n $hit ]] || { echo "G11 seed $s is in no main chunk ($CHUNKS)"; exit 2; }
+  done
+fi
 mkdir -p "$OUT"
 echo "$(date -Is) gap-test reruns, $DTYPE, twin $(git rev-parse --short HEAD), root $ROOT ($(git -C "$ROOT" rev-parse --short HEAD)), chunks $CHUNKS, G11 $SETTLE, out $OUT"
 
-score() {
+score() {  # into .new files, moved over the last reading only when the scorer succeeds
+  local base=${OUT%/reruns}/reruns
+  rm -f "$base.new.json"
   timeout 1800 twin/.venv/bin/python -I twin/studies/gaptests.py reruns --root "$ROOT" --first "$FIRST" \
-    --unseal "$VERDICT" --out "$OUT" --json "${OUT%/reruns}/reruns.json" > "${OUT%/reruns}/reruns.txt" 2>&1
+    --unseal "$VERDICT" --out "$OUT" --json "$base.new.json" > "$base.new.txt" 2>&1
   local rc=$?
-  echo "$(date -Is) scored rc=$rc ($1) -> ${OUT%/reruns}/reruns.txt"
+  if [[ $rc == 0 ]]; then mv -f "$base.new.json" "$base.json"; mv -f "$base.new.txt" "$base.txt"; fi
+  echo "$(date -Is) scored rc=$rc ($1) -> $base.txt$([[ $rc == 0 ]] || echo " (failed: see $base.new.txt; the last reading stays)")"
   return $rc
 }
 for c in $CHUNKS; do
@@ -49,7 +67,7 @@ for c in $CHUNKS; do
   rc=$?
   echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) seeds $s0-$((s0 + n - 1))"
   [[ $rc == 0 ]] || exit $rc
-  [[ -n ${GAPTESTS_SCORE_EACH:-} ]] && score "after seeds $s0-$((s0 + n - 1))"
+  [[ ${GAPTESTS_SCORE_EACH:-0} == 1 ]] && score "after seeds $s0-$((s0 + n - 1))"
 done
 # G11: scenario 2 with 6 s more at low drive before the pre-roll, its own batch (one time axis per batch),
 # paired with the main batches' first-pass control (so its seeds must be in CHUNKS).

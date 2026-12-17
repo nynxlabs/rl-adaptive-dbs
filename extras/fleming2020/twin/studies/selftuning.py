@@ -210,6 +210,10 @@ def run(a):
         seal(a.out)
     out = os.path.join(a.out, "seeds%d-%d" % (seeds[0], seeds[-1]))
     if os.path.exists(os.path.join(out, "table.json")):
+        with open(os.path.join(out, "table.json")) as fh:
+            done = json.load(fh).get("dtype")
+        if done != a.dtype:
+            raise SystemExit("%s is done in %s, not %s: use another --out" % (out, done, a.dtype))
         print("done already: %s" % out)
         return
     plan = variants_of(a)

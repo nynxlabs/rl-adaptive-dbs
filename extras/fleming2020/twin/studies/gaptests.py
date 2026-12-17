@@ -367,8 +367,9 @@ def chunk_variants(out, variants_files):
     if len(dtypes) > 1:  # a variant is paired with its in-batch control, but one reading is one precision
         raise SystemExit("chunks under %s ran in several precisions (%s); score each set apart" % (
             out, "; ".join("%s: %s" % (d, ", ".join(p)) for d, p in sorted(dtypes.items(), key=str))))
-    print("precision: %s" % next(iter(dtypes), "?"))
-    return want
+    dtype = next(iter(dtypes), None)
+    print("precision: %s" % dtype)
+    return want, dtype
 
 
 def reruns(a):
@@ -382,7 +383,7 @@ def reruns(a):
     var = load_variant_copies(a.out)
     if not var:
         raise SystemExit("no variant chunks under %s" % a.out)
-    sets = chunk_variants(a.out, a.variants)
+    sets, dtype = chunk_variants(a.out, a.variants)
     lows = {k[2] for k in var if k[2] is not None}
     if len(lows) > 1:
         raise SystemExit("variant chunks hold several low drive levels %s; reruns scores one" % sorted(lows))
@@ -476,7 +477,7 @@ def reruns(a):
                            relative_signed=mse(c, off, sid), power_uW=power(c), chunk=c["chunk"]))
     if a.json:
         with open(a.json, "w") as fh:
-            json.dump(dict(out=a.out, first=a.first, periods=m, baseline="in-batch first-pass control",
+            json.dump(dict(out=a.out, first=a.first, dtype=dtype, seeds=sorted({k[4] for k in var}), periods=m, baseline="in-batch first-pass control",
                            null_flip=null, questions=out, copies=copies), fh, indent=1)
 
 
