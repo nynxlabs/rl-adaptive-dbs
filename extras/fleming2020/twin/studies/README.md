@@ -453,6 +453,39 @@ copy-s per s); at 256 copies the float64 step is about 25 % faster per copy. G4-
 (62 copies a seed, 992 copies) would take about 55 GPU h in 248-copy chunks, plus about 6 h for G11 on
 16 seeds: about 60 GPU h at today's float64 speed (extrapolated).
 
+### Gap tests: the 16-seed sweep (pre-registered dec 17 2026)
+
+Written and committed before the sweep started and before any of its numbers existed. With 4 seeds
+the mean of a paired difference has an sd of about 0.71 first-pass seed sd, so the "matters" rule
+flags about one number in six from chaos alone (the null flip above flagged 4 of 20). With 16 seeds
+that sd is about 0.35 seed sd, and a number moves past one seed sd from chaos alone about 0.5 % of
+the time. The sweep repeats G4-G11 on 16 seeds so the verdicts stand clear of that noise.
+
+- **What runs.** The same flips: `gaptests_variants.json` (G4-G10, with the in-batch first-pass
+  control, 62 copies a seed) and `gaptests_settle.json` (G11, 4 copies a seed), unchanged, on seeds
+  0-15 (the first pass's steady-state and noise keys).
+- **Precision: `f64+cableds`**, the double-single cable, which passed its pre-registered gates and
+  the held-out judgment on dec 17 and may be used for reported results (`PARITY.md` § Double-single
+  cable). Twin code as judged (97dbaeb), from the `feature/fleming-gap-sweep` worktree. Seeds 0-3
+  rerun too, so the 16-seed reading is one precision. The scorer refuses chunks of mixed precision.
+  Float64 stays the twin's default; this choice is for this sweep only.
+- **Batches.** Four 248-copy batches of 4 seeds, in the order 4-7, 8-11, 12-15, 0-3, then G11 on all
+  16 seeds in one 64-copy batch (one time axis per batch). At gate 4's measured double-single rate
+  (208 copies x 138 s simulated in 24,378 s), a 248-copy batch takes about 8 h of GPU and G11 about
+  3 h: about 36 GPU h in all (extrapolated). A lost batch costs at most about 8 h. Each batch is
+  scored as it finishes (`GAPTESTS_SCORE_EACH=1`), so the job can be stopped at any batch boundary
+  and leaves a reading of the seeds done so far; a stopped sweep is reported with its seed count.
+  Output: `runs/table2-ds-gapsweep/` in the `feature/fleming-jax-twin` worktree (beside the 4-seed
+  pass).
+- **Rule, unchanged from the 4-seed pass.** Each variant paired by seed with its in-batch control;
+  *matters* = |mean paired diff| > that number's first-pass seed sd (the table above); *closer* = a
+  smaller |log(twin mean / paper value)|; the same three verdicts. The null flip (the in-batch
+  double-single control against the stored float64 first pass) is printed and decides nothing.
+- **Reported only.** Every reading is a labelled sensitivity record. Nothing is adopted, and no
+  frozen pass (first pass, pass 2) changes. The 4-seed verdicts stay as filed; the report sets the
+  16-seed verdict beside the 4-seed one for each question, with the GPU hours measured. Seeds 0-3
+  in double-single against the 4-seed float64 pass is reported as a replicate and decides nothing.
+
 ### Gap tests: the paper-only readings and how each is tested
 
 The adopted entries of the frozen paper-only ledger (`pawtrace/fleming2020selftuning/paper-only/first-pass-scored`).

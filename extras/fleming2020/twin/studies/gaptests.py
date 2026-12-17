@@ -353,15 +353,21 @@ def chunk_variants(out, variants_files):
     want = {k: v for sp in specs for k, v in sp.items()}
     if len(want) != sum(len(sp) for sp in specs):
         raise SystemExit("variant names repeat across %s" % ", ".join(variants_files))
+    dtypes = {}
     for path in sorted(glob.glob(os.path.join(out, "**", "table.json"), recursive=True)):
         with open(path) as fh:
             meta = json.load(fh)
+        dtypes.setdefault(meta.get("dtype"), []).append(os.path.relpath(path, out))
         got = {v["name"]: v["set"] for v in meta.get("variants", [])}
         if got not in specs:
             raise SystemExit("%s was run with variants matching none of %s (%s); rerun that chunk" % (
                 path, ", ".join(variants_files), ", ".join(sorted(got))))
         print("chunk %s: twin %s, root %s" % (os.path.relpath(path, out), meta.get("twin_commit", "?")[:9],
                                             meta.get("root_commit", "?")[:9]))
+    if len(dtypes) > 1:  # a variant is paired with its in-batch control, but one reading is one precision
+        raise SystemExit("chunks under %s ran in several precisions (%s); score each set apart" % (
+            out, "; ".join("%s: %s" % (d, ", ".join(p)) for d, p in sorted(dtypes.items(), key=str))))
+    print("precision: %s" % next(iter(dtypes), "?"))
     return want
 
 
