@@ -609,3 +609,28 @@ MSE +1.20 (3.06); the rest are under half their bound. **Gate 4: pass.**
 **Frozen:** spec `f64+cableds`, twin code at 97dbaeb. It goes to the one held-out judgment on seeds 32-47
 (`parity/ds_heldout.sh`, which refuses if the twin code differs from 97dbaeb), then the float64
 secondary on the same seeds.
+
+### Results: gate 5 passes, the held-out judgment (dec 17 2026)
+
+`parity/ds_heldout.sh` at 3eb119f (twin code as 97dbaeb, checked by the script): step (c)'s twin design
+under `f64+cableds` on seeds 32-47, judged once against the reserve NEURON set
+(`runs/neuron-reserve/c`) with `stats.py compare --held-out-final 97dbaeb`, n = 16 per side
+(`runs/ds-gate/heldout/f64+cableds/verdict.txt`). The run took 1,059 s for 32 copies.
+
+- **Gate 5, held-out judgment: pass.** All 25 primary metrics pass: the 90 % CI of every difference
+  sits inside its delta. Closest to the bound (largest CI end / delta): OL B 0.76, OL B_ctrl 0.65,
+  OFF B 0.62, CL cortical soma rate 0.62. The reported-only numbers (MSE %, beta PSD) all have CIs
+  that include zero.
+- **Gate 6, float64 secondary (decides nothing): pass**, 25 of 25 on the same seeds
+  (`runs/ds-gate/heldout/f64/verdict.txt`, 1,237 s for 32 copies). Its closest margins are OFF B 0.62,
+  CL cortical soma rate 0.61 and CL P 0.58, so on these seeds double-single sits as close to NEURON as
+  the float64 twin. Its largest margin, OL B 0.76 against float64's 0.54, is within the chaos spread
+  between two twins on the same seeds.
+
+**Outcome, by the pre-registered rule:** `f64+cableds` counts as a float64-equivalent mode and may be
+used for reported results. Whether it becomes the default is the maintainers' call; float64 stays the
+default until they decide. The reserve set (seeds 32-47) is now spent: the next twin change needs a new
+held-out set, pre-registered before it's run.
+
+Speed (gate 1): about 1.6-1.8x float64 at 96, 256 and 1,024 copies (the 5.99x reading at 256 copies
+compares against an outlier float64 time), and 1.17x on this 32-copy job.

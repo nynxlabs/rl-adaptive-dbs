@@ -108,9 +108,21 @@ tiers:
     tolerance: "none assigned: kept sealed and unopened (the maintainers, dec 15 2026) as the held-out test for the next twin change, pre-registered before use"
     command:
       neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 40h bash twin/parity/neuron_c_queue.sh twin/runs/neuron-reserve 32 47 b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910"
-    result: "complete dec 14 (~10:36 EST): 16 steady states, 32 runs, every rc=0 (not opened; HELD-OUT marker in place)"
+    result: "complete dec 14 (~10:36 EST): 16 steady states, 32 runs, every rc=0. Spent dec 17 2026 on the double-single cable's one held-out judgment (pass, 25/25; PARITY.md § Double-single cable); the next twin change needs a new held-out set"
+    status: spent
+    pointers: ["extras/fleming2020/twin/runs/neuron-reserve/c/HELD-OUT", "extras/fleming2020/twin/PARITY.md § Double-single cable"]
+
+  - id: ds_cable
+    name: "double-single cable kernel (f64+cableds), pre-registered gates 1-6"
+    what: "the GPU cable kernel's arithmetic in float32 pairs (about 48 bits), state float64 in memory; gates pre-registered dec 15 2026 before any code or run (PARITY.md § Double-single cable)"
+    tolerance: "gate 1 speed >= 1.5x float64 at 256 copies; gate 2 step (b) on seed 0; gate 3 batch identity 1/12/256 copies, 50k steps; gate 4 Table 2 vs the stored float64 first pass, seeds 0-15, |mean diff| <= 1.5 seed sd on all 20 numbers; gate 5 step (c) once on the reserve set (seeds 32-47); gate 6 float64 on the same seeds, reported only"
+    command:
+      gates_1_3: "scruff --bg --gpu --research bash twin/parity/ds_gate.sh"
+      gate_4: "scruff --bg --gpu --research bash twin/parity/ds_table2.sh; twin/.venv/bin/python twin/parity/ds_table2.py"
+      gates_5_6: "scruff --bg --gpu --research bash twin/parity/ds_heldout.sh (refuses unless twin code is 97dbaeb)"
+    result: "all pass. Gate 1: 1.78x / 5.99x (float64 outlier; 1.57x vs round 2's 709) / 1.76x at 96 / 256 / 1,024 copies. Gate 2: no divergence in 1.5 s, spike counts identical, max |dv| 3.47e-6 mV. Gate 3: bit for bit. Gate 4: 20/20 inside the bound (closest s3 P40 power -0.050 vs 0.087). Gate 5: 25/25 (closest OL B, CI end 0.76 of delta). Gate 6: float64 25/25 (closest OFF B 0.62)"
     status: done
-    pointers: ["extras/fleming2020/twin/runs/neuron-reserve/c/HELD-OUT"]
+    pointers: ["extras/fleming2020/twin/PARITY.md § Double-single cable", "extras/fleming2020/twin/runs/ds-gate/"]
 
   - id: extra_drive_levels
     name: "cortical drive vs firing rate and LFP peak (not pre-registered)"
