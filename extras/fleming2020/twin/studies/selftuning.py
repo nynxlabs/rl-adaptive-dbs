@@ -26,8 +26,10 @@ resumes from its newest checkpoint, bit for bit (``parity/resume_check.py``); ``
 A checkpoint made with other settings or code (the key: labels, variants, precision, twin and runner
 source, the --root commit and diff, JAX, backend and device) is refused. SIGUSR1 or SIGTERM asks the
 run to checkpoint after the current call and exit 75 (``fleming_twin.checkpoint.StopRequest``); a
-second signal stops it at once. Only the controller loop saves: a stop during the steady state or the
-2.02 s pre-roll starts the chunk over.
+second signal stops it at once. Only the controller loop saves, and the signals are caught only there:
+a stop during the steady state or the 2.02 s pre-roll ends the run at once and the chunk starts over.
+A queue can't pass --fresh to one chunk: ``env PAWTRACE_CHECKPOINTS_FRESH=1`` starts every chunk over.
+A venv without pawtrace runs without checkpoints (with a note); ``uv sync`` brings it.
 
 Mirrors ``adapters.scenarios.fleming2020_selftuning.run_scenario`` with ``FlemingPlant`` (the
 controllers and the scenarios come from ``--root``, unchanged): a 6 s steady state at the script's
@@ -251,7 +253,8 @@ def run_key(a, labels, vsets, jax):
     return dict(dtype=a.dtype, labels=[label_str(l, name) for l, (name, _) in zip(labels, vsets)],
                 sets={name or "": sets for name, sets in vsets}, duration_s=a.duration_s, mu_max_mA=a.mu_max_ma,
                 twin_code_sha256=code.hexdigest(), root_commit=_git(a.root, "rev-parse", "HEAD").strip(),
-                root_diff_sha256=hashlib.sha256(_git(a.root, "diff", "HEAD").encode()).hexdigest(),
+                root_diff_sha256=hashlib.sha256((_git(a.root, "diff", "HEAD") + _git(
+                    a.root, "status", "--porcelain", "--untracked-files=all")).encode()).hexdigest(),
                 jax=jax.__version__, backend=jax.default_backend(), device=jax.devices()[0].device_kind,
                 kernel_env={k: os.environ.get(k) for k in ("FLEMING_TWIN_BLK", "FLEMING_TWIN_WARPS")})
 
@@ -298,16 +301,24 @@ def run(a):
               "--dtype f64 runs plain JAX", file=sys.stderr, flush=True)
     from fleming_twin import checkpoint as ckpt
     store = lane = ck = stop = None
+    pck = None
     if not a.no_checkpoints:
-        from pawtrace import checkpoint as pck
+        try:
+            from pawtrace import checkpoint as pck
+        except ImportError:
+            print("note: no pawtrace in this environment, so no checkpoints (uv sync in twin/ brings it)",
+                  file=sys.stderr, flush=True)
+    if pck is not None:
         store = pck.for_run(default_root=os.path.join(a.out, "checkpoints"), every_s=a.checkpoint_every_s,
                             every_steps=a.checkpoint_every_steps, keep=2, fresh=a.fresh)
-        lane = store.lane(os.path.basename(out), key=run_key(a, labels, vsets, jax))
+        # unique per --out and chunk, also in a store shared by several runs (pawtrace run's)
+        lane_name = "%s.%s" % (os.path.basename(os.path.normpath(a.out)), os.path.basename(out))
+        lane = store.lane("".join(ch if ch.isalnum() or ch in "._+=-" else "_" for ch in lane_name),
+                          key=run_key(a, labels, vsets, jax))
         try:
             ck = lane.latest()
         except pck.KeyMismatch as e:
             raise SystemExit("%s: its checkpoints were made with other settings or code (%s); --fresh starts over" % (out, e))
-        stop = ckpt.StopRequest().install()
     t0 = time.time()
     if ck is None:
         ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), prec)
@@ -366,6 +377,8 @@ def run(a):
         k0, wall0, resumed = ck.step + 1, st["wall_s"], st["resumed"] + [ck.step]
         lane.resumed(ck)
         print("resumed after call %d of %d from checkpoint %s (%.0f s wall before)" % (ck.step, n, ck.id, wall0), flush=True)
+    if lane is not None:  # from here on a stop request waits for the next call's checkpoint
+        stop = ckpt.StopRequest().install()
     for k in range(k0, n):
         t = k * PERIOD_S
         rec["x1_in"][:, k] = obs["beta"]
@@ -390,8 +403,14 @@ def run(a):
             print("t = %.0f s, %.0f s wall" % (t, time.time() - t0 + wall0), flush=True)
         if lane is not None and k < n - 1 and (stop.requested or lane.due(k)):
             t1 = time.time()
-            with lane.save(k) as folder:
-                save_run(folder, tw, loop, ctrls, rec, mus, k, time.time() - t0 + wall0, resumed)
+            try:
+                with lane.save(k) as folder:
+                    save_run(folder, tw, loop, ctrls, rec, mus, k, time.time() - t0 + wall0, resumed)
+            except Exception as e:  # a periodic save that fails (disk full) costs a checkpoint, not the run
+                if stop.requested:
+                    raise
+                print("checkpoint after call %d failed (%s: %s); going on" % (k, type(e).__name__, e), flush=True)
+                continue
             print("checkpoint after call %d: %.1f s" % (k, time.time() - t1), flush=True)
             if stop.requested:
                 lane.close()

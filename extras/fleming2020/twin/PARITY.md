@@ -643,3 +643,24 @@ study keeps one float64 spot check: the same design on a few seeds in float64 be
 run, reported and deciding nothing. The parity steps against NEURON keep float64 as their reference
 (`port.float64_reference`), and `batch.Twin` itself still defaults to float64. Runs filed before the
 switch (first pass, pass 2, the 4-seed gap tests) stay float64 as filed.
+
+## Checkpoints (dec 17 2026)
+
+A long GPU run (the Table 2 runner, `studies/selftuning.py`) checkpoints through pawtrace's store
+every 30 min of wall time and resumes a stopped chunk from its newest checkpoint
+(`fleming_twin/checkpoint.py`, README § Using it). The proof is pawtrace's resume-check procedure on
+the runner (`parity/resume_check.py`): four lineages of the same short run, compared array by array.
+
+- **CPU, float64** (s1 self-tuning and P10, seed 0, 1 s after the pre-roll, a save every 10 calls;
+  `/tmp`, not kept): a plain run with checkpoints off; a straight run saving; a run SIGKILLed 3 s after
+  its save at call 19, which resumed from call 19; a run sent SIGTERM (and, in a first round, SIGUSR1)
+  after call 9, which saved after call 11, exited 75 and resumed from there. All 8 arrays of every
+  lineage's `table.npz` are bit-identical to the straight run's, and `table.json` agrees but for wall
+  time and the checkpoint records. **Pass.** A save of 2 copies is 2.4 MB (about 1.2 MB per copy:
+  the state, the kept LFP window and the records so far) and takes 0.04 s.
+- **GPU, f64+cableds**: `parity/ckpt_gpu.sh` (the checkpoint tests on the GPU, the same check with
+  SIGTERM, and the size and time per save at the gap tests' 248 copies), queued behind the 16-seed gap
+  sweep.
+
+`scruff timeout` sends SIGTERM and SIGKILL 30 s later, so a stop that saves needs the current call
+(about 4.7 s at 248 copies in f64+cableds) plus the save inside 30 s; the GPU job measures the save.

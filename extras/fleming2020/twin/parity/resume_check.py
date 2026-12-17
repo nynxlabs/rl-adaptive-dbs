@@ -7,8 +7,9 @@
         [--dtype f64] [--scenarios s1] [--controllers self_tuning p10] [--seeds 1] [--duration-s 1]
         [--every-steps 10] [--kill-after-saves 2] [--kill-delay-s 3] [--timeout-s 3600] [-- extra run args]
 
-Three lineages, each with its own ``--out`` under DIR:
+Four lineages, each with its own ``--out`` under DIR:
 
+- **plain**: start to end with ``--no-checkpoints`` (saving must not change a run either);
 - **straight**: start to end, saving a checkpoint every ``--every-steps`` controller calls;
 - **killed**: SIGKILLed (its whole process group) ``--kill-delay-s`` after its ``--kill-after-saves``-th
   checkpoint, so it dies part way between checkpoints, then run again: the new process must resume;
@@ -16,7 +17,7 @@ Three lineages, each with its own ``--out`` under DIR:
   ``--kill-delay-s`` after its first checkpoint: it must checkpoint after the current call and exit 75
   (``fleming_twin.checkpoint.StopRequest``), then run again and resume.
 
-The first legs run side by side. Pass: every array of the three ``table.npz`` is identical bit for bit
+The first legs run side by side. Pass: every array of the four ``table.npz`` is identical bit for bit
 (same dtype, same bytes), each resumed leg logged a resume, and the ``table.json`` agree except wall
 time and the checkpoint records. The report (kill points, where each resumed, per-array result,
 save sizes and times) goes to DIR/report.json; exit 0 on a pass, 1 otherwise.
@@ -69,10 +70,11 @@ def main():
     os.makedirs(a.out, exist_ok=True)
 
     def cmd(lineage):
+        ck = ["--no-checkpoints"] if lineage == "plain" else ["--checkpoint-every-s", "0", "--checkpoint-every-steps",
+                                                              str(a.every_steps)]
         return ([sys.executable, "-I", RUNNER, "run", "--root", a.root, "--out", os.path.join(a.out, lineage),
                  "--dtype", a.dtype, "--scenarios"] + a.scenarios + ["--controllers"] + a.controllers +
-                ["--seeds", str(a.seeds), "--duration-s", str(a.duration_s), "--checkpoint-every-s", "0",
-                 "--checkpoint-every-steps", str(a.every_steps), "--reading", "resume-check"] + extra)
+                ["--seeds", str(a.seeds), "--duration-s", str(a.duration_s), "--reading", "resume-check"] + ck + extra)
 
     def start(lineage, leg):
         log = open(os.path.join(a.out, "%s.%s.log" % (lineage, leg)), "w")
@@ -80,7 +82,7 @@ def main():
 
     report = dict(cmd=cmd("<lineage>"), stop_signal=a.stop_signal, lineages={})
     t_end = time.time() + a.timeout_s
-    procs = {name: start(name, "first") for name in ("straight", "killed", "signalled")}
+    procs = {name: start(name, "first") for name in ("plain", "straight", "killed", "signalled")}
     acted = {"killed": None, "signalled": None}
     due = {"killed": a.kill_after_saves, "signalled": 1}
     while any(p.poll() is None for p, _ in procs.values()):
@@ -106,8 +108,9 @@ def main():
         report["lineages"][name] = dict(first_rc=p.returncode, acted=acted.get(name))
     ok = True
     problems = []
-    if procs["straight"][0].returncode != 0:
-        problems.append("straight run failed (rc %s)" % procs["straight"][0].returncode)
+    for name in ("plain", "straight"):
+        if procs[name][0].returncode != 0:
+            problems.append("%s run failed (rc %s)" % (name, procs[name][0].returncode))
     for name, want_rc in (("killed", -signal.SIGKILL), ("signalled", 75)):
         r = report["lineages"][name]
         if acted[name] is None or r["first_rc"] != want_rc:
@@ -125,7 +128,7 @@ def main():
         if rc != 0 or not res:
             problems.append("%s: resumed leg rc %s, resume events %d" % (name, rc, len(res)))
     tables, metas = {}, {}
-    for name in ("straight", "killed", "signalled"):
+    for name in ("plain", "straight", "killed", "signalled"):
         chunk = [d for d in os.listdir(os.path.join(a.out, name)) if d.startswith("seeds")]
         if len(chunk) != 1 or not os.path.exists(os.path.join(a.out, name, chunk[0], "table.json")):
             problems.append("%s: no finished chunk" % name)
@@ -140,7 +143,7 @@ def main():
     arrays = {}
     if "straight" in tables:
         ref = tables["straight"]
-        for name in ("killed", "signalled"):
+        for name in ("plain", "killed", "signalled"):
             if name not in tables:
                 continue
             got = tables[name]
