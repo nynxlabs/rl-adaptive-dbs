@@ -2,7 +2,7 @@
 # Copyright (c) 2026 nynxlabs LLC
 """Cortical drive levels on the twin: LFP peak and cortical rate against the soma bias, DBS off.
 
-    twin/.venv/bin/python twin/studies/drive_levels.py --out DIR [--dtype f64] [--seeds 8] [--secs 5]
+    twin/.venv/bin/python twin/studies/drive_levels.py --out DIR [--dtype f64+cableds] [--seeds 8] [--secs 5]
         [--bias 0.213 0.215 ...]
 
 The plant side's protocol (extras/fleming2020/README.md § Drive levels, on NEURON, seed 0, 2.02 s
@@ -41,7 +41,9 @@ def peak_hz(x):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--dtype", default="f64", choices=["f64", "f32"])
+    # default: the double-single cable (the maintainers, dec 17 2026; PARITY.md § Double-single cable);
+    # --dtype f64 is the float64 spot check
+    ap.add_argument("--dtype", default="f64+cableds", choices=["f64+cableds", "f64", "f32"])
     ap.add_argument("--seeds", type=int, default=8)
     ap.add_argument("--secs", type=float, default=5.0)
     ap.add_argument("--bias", type=float, nargs="*", default=[0.213, 0.215, 0.216, 0.217, 0.218, 0.220, 0.225, 0.245])
@@ -49,10 +51,14 @@ def main():
     import jax
     import jax.numpy as jnp
     jax.config.update("jax_enable_x64", True)
-    from fleming_twin import batch, network
-    dtype = jnp.float64 if a.dtype == "f64" else jnp.float32
+    from fleming_twin import batch, network, precision
+    prec = precision.parse(a.dtype)
+    dtype = prec["input"]  # (the bias; float64 in f64+cableds)
+    if prec.cable_ds and jax.default_backend() != "gpu":
+        print("note: no GPU, so the double-single cable kernel runs in Pallas' interpret mode (slow); "
+              "--dtype f64 runs plain JAX", file=sys.stderr, flush=True)
     t0 = time.time()
-    ss = batch.Twin(batch.seed_keys([1000 + s for s in range(a.seeds)]), dtype)
+    ss = batch.Twin(batch.seed_keys([1000 + s for s in range(a.seeds)]), prec)
     n_ss = int(round(SS_MS / network.DT))
     ss.advance_to(n_ss)
     print("steady states: %d, %.0f s wall" % (ss.B, time.time() - t0), flush=True)

@@ -3,6 +3,12 @@
 Questions answered on the twin rather than on NEURON. Until step (c) against NEURON passes
 (PARITY.md), each result is provisional; where NEURON numbers exist we put them side by side.
 
+**Precision.** Since dec 17 2026 the study runners default to `f64+cableds` (the double-single
+cable, `PARITY.md` § Double-single cable); `--dtype f64` gives float64. Every run records its
+precision, and each study keeps one float64 spot check (a few seeds in float64 beside the run,
+reported only). Everything below dated before dec 17 ran in float64 (or float32 where it says so),
+except the 16-seed gap sweep, which ran in `f64+cableds` by its pre-registration.
+
 Both studies below ran before the dec 11 fix (ledger `port.no_membrane_noise_after_restore`): the
 twin still applied membrane noise after the steady state, which the authors' code as run doesn't.
 Their numbers are kept as run; the Table 2 rerun uses the fixed twin.

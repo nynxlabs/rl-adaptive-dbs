@@ -634,3 +634,12 @@ held-out set, pre-registered before it's run.
 
 Speed (gate 1): about 1.6-1.8x float64 at 96, 256 and 1,024 copies (the 5.99x reading at 256 copies
 compares against an outlier float64 time), and 1.17x on this 32-copy job.
+
+### The study runs' default (dec 17 2026)
+
+The maintainers made `f64+cableds` the default for study runs on dec 17 (`studies/selftuning.py`,
+`studies/drive_levels.py`; `--dtype f64` gives float64). Every run records its precision, and each
+study keeps one float64 spot check: the same design on a few seeds in float64 beside the double-single
+run, reported and deciding nothing. The parity steps against NEURON keep float64 as their reference
+(`port.float64_reference`), and `batch.Twin` itself still defaults to float64. Runs filed before the
+switch (first pass, pass 2, the 4-seed gap tests) stay float64 as filed.

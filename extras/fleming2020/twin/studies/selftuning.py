@@ -4,7 +4,7 @@
 
     twin/.venv/bin/python twin/studies/selftuning.py run --root <repo checkout with the selftuning
         controllers> --out DIR [--scenarios s1 s2 s3] [--controllers ...] [--low 0.218 ...]
-        [--seed-start 0] [--seeds 4] [--dtype f32|f64|f64+cableds] [--duration-s 130]
+        [--seed-start 0] [--seeds 4] [--dtype f64+cableds|f64|f32] [--duration-s 130]
     twin/.venv/bin/python twin/studies/selftuning.py summary --out DIR
 
 Sensitivity variants (the gap tests, twin/studies/README.md § Gap tests): ``run --set key=JSON ...
@@ -53,6 +53,9 @@ RUNNER_KEYS = {"impedance_mode", "z0_kohm", "high_nA", "control_period_s", "read
 
 
 DTYPES = ("f32", "f64", "f64+cableds")
+# The study runs' default precision: the double-single cable (the maintainers, dec 17 2026; PARITY.md
+# § Double-single cable). Float64 is one flag away (--dtype f64); each study keeps a float64 spot check.
+DEFAULT_DTYPE = "f64+cableds"
 
 
 def dtype_arg(spec):
@@ -224,6 +227,9 @@ def run(a):
             vsets.append((name, sets))
     prec = precision.parse(a.dtype)
     dtype = prec["input"]  # (the noise, bias and DBS waveform; float64 in f64+cableds)
+    if prec.cable_ds and jax.default_backend() != "gpu":
+        print("note: no GPU, so the double-single cable kernel runs in Pallas' interpret mode (slow); "
+              "--dtype f64 runs plain JAX", file=sys.stderr, flush=True)
     t0 = time.time()
     ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), prec)
     ss.advance_to(int(round(SS_MS / network.DT)))
@@ -379,8 +385,9 @@ def main():
     r.add_argument("--low", type=float, nargs="*", default=[0.218], help="low drive (nA), each a set of copies")
     r.add_argument("--seed-start", type=int, default=0)
     r.add_argument("--seeds", type=int, default=4)
-    r.add_argument("--dtype", default="f32", type=dtype_arg,
-                   help="f32, f64 or f64+cableds (the double-single cable kernel; PARITY.md § Double-single cable)")
+    r.add_argument("--dtype", default=DEFAULT_DTYPE, type=dtype_arg,
+                   help="f64+cableds (default: the double-single cable kernel, PARITY.md § Double-single cable), "
+                        "f64 (the float64 spot check) or f32")
     r.add_argument("--duration-s", type=float, default=130.0)
     r.add_argument("--sealed", action="store_true", help="mark DIR sealed: no scoring until step (c) passes")
     r.add_argument("--mu-max-mA", dest="mu_max_ma", type=float,

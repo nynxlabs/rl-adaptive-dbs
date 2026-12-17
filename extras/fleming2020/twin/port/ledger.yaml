@@ -511,16 +511,16 @@ entries:
   - id: dev.double_single_cable
     item: twin.precision_cableds
     type: deviation
-    value: {spec: "f64+cableds", cable_kernel: "double-single (float32 pairs, error-free transforms, about 48 significant bits)", state: "float64 in memory", other_pieces: float64, default: false}
+    value: {spec: "f64+cableds", cable_kernel: "double-single (float32 pairs, error-free transforms, about 48 significant bits)", state: "float64 in memory", other_pieces: float64, default: "study runs (studies/selftuning.py, drive_levels.py) since dec 17 2026; parity steps and batch.Twin stay float64"}
     source: reference-code
     reason: "On a consumer GPU float64 runs at 1/64 of float32's rate, and the cable kernel dominates the step. Doing its arithmetic in float32 pairs keeps about 48 of float64's 53 bits at roughly 1.6-1.8x float64's throughput. It departs from NEURON's double precision by rounding only; pre-registered gates decided whether it may be used (the maintainers, dec 15 2026)."
-    status: testing
+    status: adopted
     evidence:
       - "replaces: NEURON's double precision in the cable update (no upstream file)"
       - "twin: extras/fleming2020/twin/fleming_twin/ds.py; extras/fleming2020/twin/fleming_twin/kernels.py:265-450 (_kernel_ds); extras/fleming2020/twin/fleming_twin/precision.py:11, :32-50"
       - "check: extras/fleming2020/twin/parity/ds_check.py (CPU, interpret mode); twin/parity/ds_gate.sh, ds_table2.py, ds_heldout.sh"
     tested_on: {seeds: ["0 (b)", "0-15 (Table 2)", "32-47 (c, held out)"], runs: ["twin/runs/ds-gate/gate-1/summary.txt", "twin/runs/ds-gate/table2.gate4.txt", "twin/runs/ds-gate/heldout/f64+cableds/verdict.txt"], tier: "b, c",
-                result: "(b) no divergence from NEURON in 1.5 s, spike counts identical, max |dv| 3.47e-6 mV; batch identity bit for bit; Table 2 vs float64 20/20 within 1.5 seed sd; (c) held out, seeds 32-47: 25/25 primary metrics pass (float64 on the same seeds also 25/25). May be used for reported results; float64 stays the default until the maintainers decide"}
+                result: "(b) no divergence from NEURON in 1.5 s, spike counts identical, max |dv| 3.47e-6 mV; batch identity bit for bit; Table 2 vs float64 20/20 within 1.5 seed sd; (c) held out, seeds 32-47: 25/25 primary metrics pass (float64 on the same seeds also 25/25). May be used for reported results; the study runs' default since dec 17 2026 (the maintainers), float64 one flag away with a float64 spot check per study"}
     decided: 2026-12-17
 
   - id: port.float32_safe_arithmetic

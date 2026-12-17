@@ -59,7 +59,11 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   summation order XLA picks per shape). `parity/batch_identity.py` checks it bit for bit on the Table 2
   path (steady state, copies, DBS off, closed loop); on the CPU it holds, on the GPU it is part of the
   round-2 gate (PARITY.md § Speed push, round 2).
-- **Precision:** `float64` is the reference (the parity steps); `float32` is 4.5-8x faster on our
+- **Precision:** study runs default to `f64+cableds` (the double-single cable, below; the
+  maintainers, dec 17 2026), and every run records its precision (`dtype` in each chunk's
+  `table.json` and in the scored outputs). `--dtype f64` gives plain float64, and each study keeps one
+  float64 spot check. `float64` stays the reference for the parity steps against NEURON (`parity/`
+  tools default to it). `float32` is 4.5-8x faster on our
   RTX 3070, whose float64 rate is 1/64 of its float32 rate. float32 keeps spike counts and the
   seed statistics but not NEURON's exact trajectory (PARITY.md).
 - **Kernels:** on a GPU the cortical cable runs as one Pallas (Triton) kernel per step
@@ -72,7 +76,7 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   program and warps (`FLEMING_TWIN_BLK`, `FLEMING_TWIN_WARPS`) are settings for timing; the default
   is 64 lanes and 2 warps, the fastest in the round-2 gate's sweep (PARITY.md § Speed push, round 2). `parity/speed_gate.sh` re-runs step (b), compares against an
   earlier build, times the step, sweeps the block shape and checks batch identity, as one GPU job.
-- **Double-single cable (`f64+cableds`, a spike under test):** the same kernel with its arithmetic in
+- **Double-single cable (`f64+cableds`, the study runs' default since dec 17 2026):** the same kernel with its arithmetic in
   double-single, each value a pair of float32s (about 48 significant bits), since the RTX 3070 runs
   float32 64 times faster than float64 and the cable is ~75 % of a float64 step. The state stays
   float64 in memory (split on load, rebuilt on store) and the rest of the step stays float64; each row
@@ -82,8 +86,9 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   It runs only as the kernel (`batch.Twin` takes it even off a GPU, in interpret mode, and refuses
   `kernel="xla"`). On the CPU it stays within ~5e-13 mV of the float64 kernel after one step (gates
   ~4e-15), 20-50 times float64's own rounding differences as they grow (`parity/ds_check.py`).
-  Whether it counts as float64 is decided by the pre-registered gates (PARITY.md § Double-single
-  cable), whose GPU part is `parity/ds_gate.sh`; until then `f64` is the twin.
+  It passed every pre-registered gate and the one held-out judgment against NEURON (PARITY.md §
+  Double-single cable), at about 1.6-1.8x float64's throughput. Off a GPU it runs in interpret mode
+  (slow), so the runners print a note there and `--dtype f64` is the faster choice.
 
 ## Environment
 
