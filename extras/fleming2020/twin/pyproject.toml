@@ -12,6 +12,8 @@ dependencies = [
     "jax[cuda12]==0.12.1",
     "numpy>=2.0",
     "scipy>=1.13",
+    # pawtrace's checkpoint store (resumable long runs; docs/checkpoints.md there), pinned to a commit
+    "pawtrace @ git+https://github.com/nynxlabs/pawtrace@998854a",
 ]
 
 [dependency-groups]

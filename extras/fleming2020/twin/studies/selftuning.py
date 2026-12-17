@@ -18,6 +18,17 @@ Without --set/--variant/--variants the run is the first pass, unchanged.
 that is already there, so a long study is several short jobs (seed ranges) that can stop and
 restart between chunks. ``summary`` pools every chunk in DIR.
 
+Checkpoints (pawtrace's store, ``DIR/checkpoints/seeds<a>-<b>/``, or ``pawtrace run``'s): a chunk saves
+its full state (the twin, the loop, the controllers, the records so far) every
+``--checkpoint-every-s`` (default 30 min of wall time) after a controller call, keeps the newest two,
+and deletes them once ``table.json`` is written. Run the same command after a stop and the chunk
+resumes from its newest checkpoint, bit for bit (``parity/resume_check.py``); ``--fresh`` starts over.
+A checkpoint made with other settings or code (the key: labels, variants, precision, twin and runner
+source, the --root commit and diff, JAX, backend and device) is refused. SIGUSR1 or SIGTERM asks the
+run to checkpoint after the current call and exit 75 (``fleming_twin.checkpoint.StopRequest``); a
+second signal stops it at once. Only the controller loop saves: a stop during the steady state or the
+2.02 s pre-roll starts the chunk over.
+
 Mirrors ``adapters.scenarios.fleming2020_selftuning.run_scenario`` with ``FlemingPlant`` (the
 controllers and the scenarios come from ``--root``, unchanged): a 6 s steady state at the script's
 bias (0.245 nA), the first drive level set from the steady state on, 2.02 s DBS off to the first
@@ -32,8 +43,10 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -200,6 +213,59 @@ def variants_of(a):
     return [(None, {}, a.scenarios, a.controllers, a.low, True)]
 
 
+# The controllers' state between calls (SelfTuningController: reset() sets these, act() changes them);
+# everything else in a controller is built the same from its settings. A checkpoint records the
+# controller's attribute names too and is refused by a controller with others.
+CONTROLLER_STATE = ("k", "theta", "_x1")
+
+
+def controller_state(c):
+    return dict(attrs=sorted(vars(c)), last=None if c.last is None else c.last.to_dict(),
+                **{k: getattr(c, k) for k in CONTROLLER_STATE})
+
+
+def load_controller_state(ctrls, states):
+    if len(ctrls) != len(states):
+        raise SystemExit("checkpoint holds %d controllers, this run %d" % (len(states), len(ctrls)))
+    for c, st in zip(ctrls, states):
+        if sorted(vars(c)) != st["attrs"]:
+            raise SystemExit("controller %s carries other state than the checkpoint's (%s vs %s)" % (
+                c.label, sorted(vars(c)), st["attrs"]))
+        for k in CONTROLLER_STATE:
+            setattr(c, k, st[k])
+        c.last = None if st["last"] is None else sys.modules[type(c).__module__].SelfTuningStep(**st["last"])
+
+
+def _git(path, *args):
+    return subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True).stdout
+
+
+def run_key(a, labels, vsets, jax):
+    """What a chunk's checkpoints are valid for: every setting that shapes its state, and the code."""
+    twin_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = hashlib.sha256()
+    for p in sorted(glob.glob(os.path.join(twin_dir, "fleming_twin", "*.py"))) + [os.path.abspath(__file__)]:
+        code.update(os.path.relpath(p, twin_dir).encode() + b"\0")
+        with open(p, "rb") as fh:
+            code.update(fh.read() + b"\0")
+    return dict(dtype=a.dtype, labels=[label_str(l, name) for l, (name, _) in zip(labels, vsets)],
+                sets={name or "": sets for name, sets in vsets}, duration_s=a.duration_s, mu_max_mA=a.mu_max_ma,
+                twin_code_sha256=code.hexdigest(), root_commit=_git(a.root, "rev-parse", "HEAD").strip(),
+                root_diff_sha256=hashlib.sha256(_git(a.root, "diff", "HEAD").encode()).hexdigest(),
+                jax=jax.__version__, backend=jax.default_backend(), device=jax.devices()[0].device_kind,
+                kernel_env={k: os.environ.get(k) for k in ("FLEMING_TWIN_BLK", "FLEMING_TWIN_WARPS")})
+
+
+def save_run(folder, tw, loop, ctrls, rec, mus, k, wall, resumed):
+    """A chunk's checkpoint after call k: the twin, the loop, the controllers, the records so far."""
+    from fleming_twin import checkpoint as ckpt
+    st = dict(k=k, wall_s=wall, resumed=resumed, twin=ckpt.save_twin(tw, folder), loop=ckpt.save_loop(loop, folder),
+              controllers=[controller_state(c) for c in ctrls])
+    np.savez(os.path.join(folder, "runner.npz"), mus=mus, **{name: v[:, :k + 1] for name, v in rec.items()})
+    with open(os.path.join(folder, "runner.json"), "w") as fh:
+        json.dump(st, fh)
+
+
 def run(a):
     sys.path.insert(0, paper_only_root(a.root, a.allow_code_root))
     from adapters.interface import Observation
@@ -230,15 +296,28 @@ def run(a):
     if prec.cable_ds and jax.default_backend() != "gpu":
         print("note: no GPU, so the double-single cable kernel runs in Pallas' interpret mode (slow); "
               "--dtype f64 runs plain JAX", file=sys.stderr, flush=True)
+    from fleming_twin import checkpoint as ckpt
+    store = lane = ck = stop = None
+    if not a.no_checkpoints:
+        from pawtrace import checkpoint as pck
+        store = pck.for_run(default_root=os.path.join(a.out, "checkpoints"), every_s=a.checkpoint_every_s,
+                            every_steps=a.checkpoint_every_steps, keep=2, fresh=a.fresh)
+        lane = store.lane(os.path.basename(out), key=run_key(a, labels, vsets, jax))
+        try:
+            ck = lane.latest()
+        except pck.KeyMismatch as e:
+            raise SystemExit("%s: its checkpoints were made with other settings or code (%s); --fresh starts over" % (out, e))
+        stop = ckpt.StopRequest().install()
     t0 = time.time()
-    ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), prec)
-    ss.advance_to(int(round(SS_MS / network.DT)))
-    print("steady states: %d, %.0f s wall; %d copies" % (ss.B, time.time() - t0, len(labels)), flush=True)
-    # one noise key per seed, the same for every scenario, controller and drive
-    tw = batch.copies(ss, [seeds.index(s) for *_, s in labels],
-                      jnp.stack([jax.random.fold_in(jax.random.PRNGKey(s), 10) for *_, s in labels]))
-    del ss
-    B = tw.B
+    if ck is None:
+        ss = batch.Twin(batch.seed_keys([1000 + s for s in seeds]), prec)
+        ss.advance_to(int(round(SS_MS / network.DT)))
+        print("steady states: %d, %.0f s wall; %d copies" % (ss.B, time.time() - t0, len(labels)), flush=True)
+        # one noise key per seed, the same for every scenario, controller and drive
+        tw = batch.copies(ss, [seeds.index(s) for *_, s in labels],
+                          jnp.stack([jax.random.fold_in(jax.random.PRNGKey(s), 10) for *_, s in labels]))
+        del ss
+    B = len(labels)
     scs = [fs.SCENARIOS[sid] for sid, *_ in labels]
     cfg = {"to_uV": 1000.0}
     if a.mu_max_ma is not None:  # paper-only reading 2: bound the delivered current (the 3 mA clip below), not mu
@@ -257,19 +336,37 @@ def run(a):
     def drive_bias(t):
         return np.array([hi if level_at(sc, t) == "high" else low for sc, (_, low, _, _), hi in zip(scs, labels, high)])
 
-    tw.bias = jnp.asarray(drive_bias(0.0), dtype)  # the first level holds from the steady state through t = 0
     # settle_s (gap test G11): extra DBS-off time at the first drive level between the steady state and the
     # 2.02 s pre-roll. One time axis per batch, so every copy of a run shares it.
     settles = {float(sets.get("settle_s", 0.0)) for _, sets in vsets}
     if len(settles) > 1:
         raise SystemExit("settle_s differs between copies (%s): one time axis per batch, run it as its own job" % sorted(settles))
     ss_ms = SS_MS + 1000.0 * settles.pop()  # ClosedLoop.start runs the twin on to ss_ms, then the pre-roll
-    loop = batch.ClosedLoop(tw, ss_ms)
-    obs = loop.start()
     n = int(round(a.duration_s / PERIOD_S))
     rec = {k: np.zeros((B, n)) for k in ("x1_in", "mu", "theta", "amp", "z", "beta_end", "bias")}
-    mus = np.zeros(B)
-    for k in range(n):
+    if ck is None:
+        tw.bias = jnp.asarray(drive_bias(0.0), dtype)  # the first level holds from the steady state through t = 0
+        loop = batch.ClosedLoop(tw, ss_ms)
+        obs = loop.start()
+        mus = np.zeros(B)
+        k0, wall0, resumed = 0, 0.0, []
+    else:  # rebuilt as above, then the saved state put back
+        st = ck.read_json("runner.json")
+        tw = ckpt.load_twin(ck.path, st["twin"])
+        loop = ckpt.load_loop(tw, ck.path, st["loop"])
+        if loop.train.ss_ms != ss_ms or tw.B != B or st["k"] != ck.step:
+            raise SystemExit("checkpoint %s doesn't fit this run (ss_ms %s, copies %d, call %d)" % (
+                ck.id, loop.train.ss_ms, tw.B, st["k"]))
+        load_controller_state(ctrls, st["controllers"])
+        with np.load(ck.file("runner.npz")) as z:
+            mus = z["mus"].copy()
+            for name in rec:
+                rec[name][:, :ck.step + 1] = z[name]
+        obs = dict(beta=loop.history["beta"][-1])
+        k0, wall0, resumed = ck.step + 1, st["wall_s"], st["resumed"] + [ck.step]
+        lane.resumed(ck)
+        print("resumed after call %d of %d from checkpoint %s (%.0f s wall before)" % (ck.step, n, ck.id, wall0), flush=True)
+    for k in range(k0, n):
         t = k * PERIOD_S
         rec["x1_in"][:, k] = obs["beta"]
         for i, c in enumerate(ctrls):
@@ -290,8 +387,17 @@ def run(a):
         rec["mu"][:, k], rec["amp"][:, k], rec["z"][:, k] = mus, amp, z
         rec["beta_end"][:, k], rec["bias"][:, k] = obs["beta"], b
         if k % 500 == 0:
-            print("t = %.0f s, %.0f s wall" % (t, time.time() - t0), flush=True)
-    wall = time.time() - t0
+            print("t = %.0f s, %.0f s wall" % (t, time.time() - t0 + wall0), flush=True)
+        if lane is not None and k < n - 1 and (stop.requested or lane.due(k)):
+            t1 = time.time()
+            with lane.save(k) as folder:
+                save_run(folder, tw, loop, ctrls, rec, mus, k, time.time() - t0 + wall0, resumed)
+            print("checkpoint after call %d: %.1f s" % (k, time.time() - t1), flush=True)
+            if stop.requested:
+                lane.close()
+                print("stopped on request (signal %s) after call %d; the same command resumes" % (stop.signum, k), flush=True)
+                sys.exit(ckpt.EXIT_CHECKPOINTED)
+    wall = time.time() - t0 + wall0
     os.makedirs(out, exist_ok=True)
     np.savez_compressed(os.path.join(out, "table.tmp.npz"),
                         labels=np.array([label_str(l, name) for l, (name, _) in zip(labels, vsets)]), **rec)
@@ -301,6 +407,9 @@ def run(a):
     twin = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     meta = dict(dtype=a.dtype, seeds=seeds, twin_commit=twin, duration_s=a.duration_s, wall_s=wall, root=os.path.abspath(a.root),
                 root_commit=head, labels=len(labels), mu_max_mA=a.mu_max_ma, reading=a.reading)
+    if store is not None:
+        meta["resumed_after_calls"] = resumed
+        meta["checkpoints"] = pck.provenance(store, store.session)
     if plan[0][0] is not None:
         meta["variants"] = [dict(name=name, set=sets, copies=sum(1 for v, _ in vsets if v == name))
                             for name, sets, *_ in plan]
@@ -308,6 +417,8 @@ def run(a):
     with open(os.path.join(out, "table.tmp.json"), "w") as fh:  # last: table.json marks the chunk done
         json.dump(meta, fh, indent=1)
     os.replace(os.path.join(out, "table.tmp.json"), os.path.join(out, "table.json"))
+    if lane is not None:
+        lane.finish()  # the chunk is complete: its checkpoints go
     print("wall %.0f s -> %s" % (wall, out))
 
 
@@ -400,6 +511,11 @@ def main():
                         "(impedance_mode, z0_kohm, high_nA); repeatable. Labels get @NAME (--variant)")
     r.add_argument("--variant", help="the variant's name (default 'set' when --set is given)")
     r.add_argument("--variants", help="JSON list of variants run in one batch (copies = variants x labels)")
+    r.add_argument("--checkpoint-every-s", type=float, default=1800.0,
+                   help="checkpoint every this many seconds of wall time (default 30 min; 0: off)")
+    r.add_argument("--checkpoint-every-steps", type=int, default=0, help="and/or every this many controller calls (0: off)")
+    r.add_argument("--fresh", action="store_true", help="drop this chunk's saved checkpoints and start over")
+    r.add_argument("--no-checkpoints", action="store_true", help="no checkpoint store (and no resume)")
     s = sub.add_parser("summary")
     s.add_argument("--root", required=True)
     s.add_argument("--out", required=True)

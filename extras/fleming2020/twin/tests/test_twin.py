@@ -340,3 +340,46 @@ def test_a_copy_runs_the_same_alone_and_in_a_batch():
     for rec in recs.values():
         c = bi.compare(rec, ref[0], meta["ss_steps"])
         assert c["identical"], c
+
+
+def _same_tree(a, b):
+    la, lb = jax.tree_util.tree_leaves(jax.device_get(a)), jax.tree_util.tree_leaves(jax.device_get(b))
+    return len(la) == len(lb) and all(np.asarray(x).dtype == np.asarray(y).dtype and np.array_equal(x, y) for x, y in zip(la, lb))
+
+
+@needs_upstream
+def test_twin_checkpoint_resumes_bit_for_bit(tmp_path):
+    """save_twin / load_twin: a twin rebuilt from a checkpoint continues exactly as the one that saved
+    it (state, LFP samples, spike bins, counters); a state of another layout is refused."""
+    from fleming_twin import checkpoint
+    tw = batch.Twin(batch.seed_keys([1000, 1001]), jnp.float64)
+    tw.run(300)
+    st = checkpoint.save_twin(tw, tmp_path)
+    tw2 = checkpoint.load_twin(tmp_path, st)
+    for t in (tw, tw2):
+        t.run(300)
+    assert tw.n == tw2.n == 600 and _same_tree(tw.state, tw2.state)
+    assert sorted(tw.lfp) == sorted(tw2.lfp) and all(np.array_equal(tw.lfp[j], tw2.lfp[j]) for j in tw.lfp)
+    assert sorted(tw.spk) == sorted(tw2.spk) and all(np.array_equal(tw.spk[j], tw2.spk[j]) for j in tw.spk)
+    assert np.array_equal(tw.spk_acc, tw2.spk_acc) and tw.n_acc == tw2.n_acc
+    bad = dict(st, leaves=[[st["leaves"][0][0], [1], "float64"]] + st["leaves"][1:])
+    with pytest.raises(ValueError, match="layout"):
+        checkpoint.load_twin(tmp_path, bad)
+
+
+@needs_upstream
+@pytest.mark.skipif(not GPU, reason="2 s of network time: GPU only")
+def test_closed_loop_checkpoint_resumes_bit_for_bit(tmp_path):
+    """A ClosedLoop saved between calls (with a DBS segment still painting into the next chunk) and
+    rebuilt gives the same observations as the loop that went straight on."""
+    from fleming_twin import checkpoint
+    loop = batch.ClosedLoop(batch.Twin(batch.seed_keys([3, 4]), jnp.float64), ss_ms=0.0)
+    loop.start()
+    for amp in (2.5, 1.0):
+        loop.step(np.full(2, amp))
+    st = (checkpoint.save_twin(loop.twin, tmp_path), checkpoint.save_loop(loop, tmp_path))
+    loop2 = checkpoint.load_loop(checkpoint.load_twin(tmp_path, st[0]), tmp_path, st[1])
+    for amp in (3.0, 0.5, 2.0):
+        a, b = loop.step(np.full(2, amp)), loop2.step(np.full(2, amp))
+        assert all(np.array_equal(a[k], b[k]) for k in ("beta", "lfp", "rates", "amplitude")) and a["k"] == b["k"]
+    assert _same_tree(loop.twin.state, loop2.twin.state)

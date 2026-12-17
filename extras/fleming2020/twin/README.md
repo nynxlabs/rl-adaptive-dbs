@@ -54,6 +54,14 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   into several seeds) with new noise keys.
 - **Chunks:** a run advances in compiled 20 ms chunks; the noise is drawn by absolute time, so how a
   run is cut doesn't change it (`tests/test_twin.py`).
+- **Checkpoints:** `checkpoint.save_twin` / `save_loop` write a Twin's and a ClosedLoop's full state
+  into a folder (every state leaf with the step counter, the noise keys, the bias, the host LFP and
+  spike bins, the loop's call index, pending DBS segment, pulse train and history), and `load_twin` /
+  `load_loop` rebuild them so the run continues bit for bit. The Table 2 runner (`studies/selftuning.py`)
+  saves through pawtrace's checkpoint store every 30 min of wall time and resumes a stopped chunk from
+  its newest checkpoint; SIGUSR1 or SIGTERM makes it checkpoint after the current call and exit 75
+  (`checkpoint.StopRequest`), to free the GPU and resume later. `parity/resume_check.py` is the
+  kill-and-resume proof (PARITY.md § Checkpoints).
 - **Batch size:** a copy's run shouldn't depend on how many copies share its batch, so nothing in a
   step mixes copies, and the LFP is summed cell by cell in a fixed order rather than as a dot (whose
   summation order XLA picks per shape). `parity/batch_identity.py` checks it bit for bit on the Table 2
