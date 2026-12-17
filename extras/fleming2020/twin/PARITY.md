@@ -596,3 +596,16 @@ One GPU job at 97dbaeb (`parity/ds_gate.sh`, `runs/ds-gate/gate-1/summary.txt`).
 
 Gate 4 (Table 2 against the float64 twin, seeds 0-15) runs next: `parity/ds_table2.sh` (the run) and
 `parity/ds_table2.py` (the comparison, checked to give zero differences on identical inputs).
+
+### Results: gate 4 passes; frozen for the held-out judgment (dec 17 2026)
+
+`parity/ds_table2.sh` at f63a6ee (twin code as 97dbaeb): Table 2 under `f64+cableds` on seeds 0-15, 208
+copies in one batch, 24,378 s on the GPU (6.8 h; the float64 first pass took about 13.8 h for the same
+16 seeds after the speed push). Against the stored float64 first pass, paired by seed
+(`runs/ds-gate/table2.gate4.txt`): every one of the 20 numbers is inside 1.5x its seed sd. The largest
+relative to its bound: s3 P40 power -0.050 uW (bound 0.087), s3 self-tuning MSE +1.02 (2.72), s1 P10
+MSE +1.20 (3.06); the rest are under half their bound. **Gate 4: pass.**
+
+**Frozen:** spec `f64+cableds`, twin code at 97dbaeb. It goes to the one held-out judgment on seeds 32-47
+(`parity/ds_heldout.sh`, which refuses if the twin code differs from 97dbaeb), then the float64
+secondary on the same seeds.
