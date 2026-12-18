@@ -176,9 +176,10 @@ def load_copies(out):
     recs = rs.load_copies(out)
     x1 = {}
     for path in sorted(glob.glob(os.path.join(out, "seeds*", "table.npz"))):
-        with np.load(path) as z:
+        with np.load(path) as z:  # each z[name] decompresses the whole array: read it once per chunk
+            xs = z["x1_in"] * 1000.0
             for i, label in enumerate(z["labels"]):
-                x1[st.parse_label(label)] = z["x1_in"][i] * 1000.0
+                x1[st.parse_label(label)] = xs[i]
     for r in recs:
         r["x1_in"] = x1[r["key"]]
     return recs
@@ -319,10 +320,13 @@ def load_variant_copies(out):
     recs = {}
     for path in sorted(glob.glob(os.path.join(out, "**", "table.npz"), recursive=True)):
         with np.load(path) as z:
+            # each z[name] decompresses the whole array, and a row of it keeps all of it alive: read each
+            # array once per chunk (row lookups inside the loop made scoring quadratic in the batch size,
+            # ~24 GB and over 30 min at 16 seeds)
+            beta, amp, zk, mu, x1 = (z["beta_end"] * 1000.0, z["amp"], z["z"], z["mu"], z["x1_in"] * 1000.0)
             for i, label in enumerate(z["labels"]):
                 v, key = st.parse_vlabel(label)
-                recs[(v,) + key] = dict(beta=z["beta_end"][i] * 1000.0, amp=z["amp"][i], z=z["z"][i],
-                                        mu_stored=z["mu"][i], x1_in=z["x1_in"][i] * 1000.0, chunk=path)
+                recs[(v,) + key] = dict(beta=beta[i], amp=amp[i], z=zk[i], mu_stored=mu[i], x1_in=x1[i], chunk=path)
     return recs
 
 
