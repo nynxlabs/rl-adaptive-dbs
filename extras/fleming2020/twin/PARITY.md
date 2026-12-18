@@ -664,3 +664,74 @@ the runner (`parity/resume_check.py`): four lineages of the same short run, comp
 
 `scruff timeout` sends SIGTERM and SIGKILL 30 s later, so a stop that saves needs the current call
 (about 4.7 s at 248 copies in f64+cableds) plus the save inside 30 s; the GPU job measures the save.
+
+## Biswas & An 2024 on the twin (dec 18 2026)
+
+The maintainers asked for the Biswas & An 2024 controller comparison (arXiv 2407.17756, §IV) on the
+twin: DBS off, open loop at 2.5 mA, the on-off LIF, the dual LIF and the dual LIF with a reset
+(`studies/biswas2024.py`). The scenario, controllers and measures are the core's, written from the
+paper only (`adapters/scenarios/biswas2024.py`, `controllers/parkinsons/neuromorphic/lif.py`); the
+twin runner imports them unchanged, as the Table 2 runner does. The NEURON reference is the plant
+runner's 10 seeds (`runs/biswas2024/biswas30s-high-<controller>-s<seed>.json` in the main checkout:
+current control, Z = 0.5 kOhm, the high drive 0.245 nA throughout, 30 s of control after the 2.02 s
+pre-roll, `to_uV` 1000).
+
+### Pre-registration (written and committed before any twin Biswas run)
+
+**Seeds.**
+- **NEURON development set: seeds 0-4.** Looked at before this was written (per-seed means and sds
+  of the measures below, scored with the core's `measures()`). We use them to debug the twin runner.
+- **NEURON held-out set: seeds 5-9.** Not looked at per seed. What we have seen of them: the pooled
+  10-seed means in the brief that started this work (on-off power 97.3 % of open loop, on-off MSE
+  5.5 %, dual power 50.1 %, dual SE 3.45 %/uW). They are judged once, below.
+- **Twin development: seeds 0-15** (steady-state keys 1000 + s, as every twin study), double-single,
+  against NEURON 0-4. Development may fix bugs in the twin runner or its scoring. It may not change
+  the twin's model code, the deltas, the metrics or the test.
+- **Twin judgment: seeds 100-131** (n = 32; keys 1100-1131, never run before), double-single, from a
+  frozen twin commit recorded in the run (`twin_commit`). Twin seeds are independent draws of the
+  same model, not matched to NEURON seeds, so fresh twin seeds keep the development looks out of the
+  judgment.
+
+**Precision.** `f64+cableds` (the study default, § The study runs' default). **Float64 spot check:**
+twin seeds 100-107 in float64, the same five controllers, reported only: the same test against
+NEURON 5-9, and the double-single minus float64 difference per metric, paired by seed.
+
+**Metrics.** Per seed, the core's `measures()` over that seed's five runs (each controller normalised
+by the same seed's DBS-off and open-loop runs), then compared over seeds. Primary, 19 numbers:
+1. `beta_mean_uV`, the mean end-of-step beta ARV: off, open loop, on-off, dual, dual reset.
+2. `amp_mean_mA`, the mean delivered current: on-off, dual, dual reset.
+3. `power_pct_pulse`, power as % of open loop: on-off, dual, dual reset.
+4. `mse_pct_rectified`, MSE as % of DBS off (the panels' reading): open loop, on-off, dual, dual reset.
+5. `se_printed_uW_pulse`, suppression efficiency (the panels' reading): open loop, on-off, dual,
+   dual reset.
+
+Secondary, reported only: the other MSE, power and SE readings, the amplitude's min, max and number
+of rises and falls, and the same test on all 10 NEURON seeds pooled.
+
+**Test.** Step (c)'s: Delta = mean(twin) - mean(NEURON), Welch 90 % interval (`parity/stats.py
+welch_ci`), equivalent when the interval is inside +-delta:
+- beta: max(15 % of the NEURON mean, 5 % of the NEURON DBS-off mean) (step (c)'s B);
+- current: max(15 % of the NEURON mean, 0.1 mA) (step (c)'s A);
+- power % of open loop: 25 % of the NEURON mean (step (c)'s P);
+- MSE % of off: max(25 % of the NEURON mean, 5 points). The floor is 5 % of DBS off's MSE, as B's
+  floor is 5 % of DBS off's beta;
+- SE: 25 % of the NEURON mean.
+
+**Verdict.** Pass when all 19 are equivalent; fail when any interval excludes 0 and crosses delta;
+inconclusive otherwise. Computed once, by `studies/biswas2024.py compare --held-out-final <commit>`,
+which refuses NEURON seeds 5-9 without the frozen commit, refuses a twin run from another commit, and
+refuses to run again once its verdict file exists.
+- **Pass:** phase 2 (the gap tests, `studies/README.md` § Biswas & An 2024: gap tests) runs.
+- **Fail:** no phase 2 on the twin; we report the failing metrics and stop.
+- **Inconclusive:** we report every interval and wait for the maintainers' call before phase 2. No
+  more NEURON seeds and no second judgment without a new pre-registration.
+
+**What we expect** (from the development set, before any twin run). NEURON n = 5 makes the
+intervals wide where seeds vary a lot. The dual LIF's power (sd 7.5 points over seeds 0-4) gives a
+90 % half-width of about 7 points against a delta of 12; its SE (sd 0.54) about 0.5 against 0.9. A
+twin offset smaller than delta still leaves phase 2 meaningful, since each variant there is paired
+with the twin's own first pass on the same seeds.
+
+**Speed.** The judgment batch's wall time (steady states included, 160 copies x 30 s) against
+NEURON's for the same design (the plant runner took about 42 h of wall time for 5 seeds x 5
+controllers).

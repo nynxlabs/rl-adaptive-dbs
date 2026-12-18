@@ -530,3 +530,58 @@ float64 throughput (0.57 copy-s/s at 104 copies, ~0.7 at 256; interpolated 0.655
 about 204 x 136 s / 0.655 = 11.8 GPU h. `GAPTESTS_CHUNKS="0:2 2:2"` splits it into two 102-copy
 chunks, about 6.9 h each (13.8 h in all). The control copies rerun scenario 1's first-pass
 self-tuning, and `gaptests.py reruns` reports their difference from the stored runs.
+
+## Biswas & An 2024: gap tests (pre-registered dec 18 2026)
+
+Written and committed with the parity pre-registration (`PARITY.md` § Biswas & An 2024 on the twin),
+before any twin Biswas run. **Runs only after that parity verdict is a pass.** Each test flips one
+paper-only reading of the Biswas ledger (`.pawtrace/papers/biswas2024/ledger.yaml`) and records how
+the comparison moves. Every variant is a labelled sensitivity record: none is adopted, and no ledger
+value or panel changes (that stays the maintainers' call).
+
+**Main question.** The on-off LIF sits near its cap: on NEURON's seeds 0-4 it uses 97 % of open-loop
+power, where the paper prints 81 %. Which readings move it?
+
+**Reruns** (`studies/biswas2024.py run --variants studies/biswas2024_variants.json`, twin seeds
+0-15, double-single, one batch with the in-batch first-pass control: all five controllers):
+- B1 `tau_m` unit (gap.lif_tau_unit): 5 s (first pass, a 1 mA/s ramp) vs 0.1 s (five 20 ms controller
+  periods, 1 mA a call) vs 5 ms (the ledger rules it out by the printed power; run as a bracket) vs
+  25 s (a probe of the ramp rate, not a reading of the paper). On-off, dual and dual reset.
+- B2 Eq. (2)'s law (gap.lif_law): the rate reading (first pass) vs the literal level reading.
+- B3 starting current (gap.lif_initial): 0 mA (first pass) vs 2.5 mA, the open-loop level.
+- B4 cortical drive (gap.beta_drive): the script's 0.245 nA (first pass) vs constant 0.240, 0.235
+  and 0.230 nA, each with all five controllers (its own DBS-off and open-loop runs score it). The
+  PESD-matched level is the one whose DBS-off mean ARV is nearest PESD's parkinsonian 0.18 uV
+  (gap.pesd), picked from the DBS-off copies by that rule alone; the other two levels are reported
+  too. The beta-burst modulation the ledger mentions needs a plant change, so it is not tested here.
+
+**Re-scores** of the first pass (no new runs): B5 the dual controller's decrease, ramp (first pass)
+vs reset (gap.lif_decrease, the dual reset copies); B6 the MSE error, rectified vs signed
+(gap.mse_error); B7 SE's eight readings, numerator x denominator (gap.se_reading, gap.power_reading;
+the power % of open loop is the same in both power readings).
+
+**Not tested:** gap.lif_units (in any consistent units the ARV term is about 1e-4 of R I, so the
+rate stays I / tau_m); gap.seeds (16 seeds here); the control period (adopted, 20 ms).
+
+**Numbers compared** (each per seed, then the mean over seeds): MSE % of off (rectified), power %
+of open loop, and SE (printed, %/uW pulse) for on-off, dual and dual reset; for B4 also open loop's
+SE. The paper's printed values: MSE 11 % (on-off) and 30 % (dual); power 81 % and 44 %; SE 1.8
+(open loop), 6.5 and 8.57 %/uW (§IV text; open loop's 0.13 % MSE is a bar label only and isn't
+used). Dual reset is compared with the dual's printed values.
+
+**Rule** (as the Fleming gap tests). Each variant paired by seed with the in-batch first pass.
+*Matters*: |mean paired difference| > that number's seed sd in the in-batch first pass (16 seeds).
+*Closer*: a smaller |log(twin mean / printed value)|. Verdicts per question:
+- *settled by test*: no reading matters, or one reading is closer on every number that matters;
+- *narrowed*: readings matter and one is closer on most but not all of them, or a reading is ruled
+  out (farther on every number that matters);
+- *authors only*: readings matter but the twin can't rank them, or the question can't be tested on
+  the twin.
+
+These say what the twin shows, not what we adopt. Every reading matching a printed number is
+reported as a candidate for the authors, with the evidence, in the author-question list that
+follows the run.
+
+**Budget.** 35 copies a seed (5 first pass, 15 for B1-B3, 15 for B4), 560 copies for 16 seeds, run as
+two 8-seed batches of 280 (checkpointed). A float64 spot check: the first pass and B1 on seeds
+0-3, reported only.
