@@ -1,0 +1,106 @@
+[
+ {
+  "name": "first-pass",
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B1-tau-0.1s",
+  "set": {
+   "tau_m_s": 0.1
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B1-tau-5ms",
+  "set": {
+   "tau_m_s": 0.005
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B1-tau-25s",
+  "set": {
+   "tau_m_s": 25.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B2-law-level",
+  "set": {
+   "law": "level"
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B3-start-2.5mA",
+  "set": {
+   "amp_start_mA": 2.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B4-drive-0.240nA",
+  "set": {
+   "high_nA": 0.24
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B4-drive-0.235nA",
+  "set": {
+   "high_nA": 0.235
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B4-drive-0.230nA",
+  "set": {
+   "high_nA": 0.23
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ }
+]

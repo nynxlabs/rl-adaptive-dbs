@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 nynxlabs LLC
 """Kill-and-resume check for the Table 2 runner's checkpoints: pawtrace's ``resume-check`` procedure
-(docs/checkpoints.md there), run on ``studies/selftuning.py run`` as a command line.
+(docs/checkpoints.md there), run on ``studies/selftuning.py run`` (or, ``--runner biswas2024``,
+``studies/biswas2024.py run``) as a command line.
 
     twin/.venv/bin/python twin/parity/resume_check.py --root <paper-only selftuning checkout> --out DIR
         [--dtype f64] [--scenarios s1] [--controllers self_tuning p10] [--seeds 1] [--duration-s 1]
@@ -35,7 +36,7 @@ import time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUNNER = os.path.join(os.path.dirname(HERE), "studies", "selftuning.py")
+RUNNERS = {name: os.path.join(os.path.dirname(HERE), "studies", name + ".py") for name in ("selftuning", "biswas2024")}
 SKIP_META = {"wall_s", "checkpoints", "resumed_after_calls"}
 
 
@@ -55,9 +56,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--runner", default="selftuning", choices=sorted(RUNNERS),
+                    help="studies/<runner>.py: the Table 2 runner (default) or the Biswas & An 2024 one")
     ap.add_argument("--dtype", default="f64")
-    ap.add_argument("--scenarios", nargs="*", default=["s1"])
-    ap.add_argument("--controllers", nargs="*", default=["self_tuning", "p10"])
+    ap.add_argument("--scenarios", nargs="*", default=["s1"], help="selftuning only")
+    ap.add_argument("--controllers", nargs="*", help="default: self_tuning p10 (selftuning), "
+                                                     "onoff_lif dual_lif (biswas2024)")
     ap.add_argument("--seeds", type=int, default=1)
     ap.add_argument("--duration-s", type=float, default=1.0)
     ap.add_argument("--every-steps", type=int, default=10)
@@ -72,8 +76,10 @@ def main():
     def cmd(lineage):
         ck = ["--no-checkpoints"] if lineage == "plain" else ["--checkpoint-every-s", "0", "--checkpoint-every-steps",
                                                               str(a.every_steps)]
-        return ([sys.executable, "-I", RUNNER, "run", "--root", a.root, "--out", os.path.join(a.out, lineage),
-                 "--dtype", a.dtype, "--scenarios"] + a.scenarios + ["--controllers"] + a.controllers +
+        scen = ["--scenarios"] + a.scenarios if a.runner == "selftuning" else []
+        ctrls = a.controllers or (["self_tuning", "p10"] if a.runner == "selftuning" else ["onoff_lif", "dual_lif"])
+        return ([sys.executable, "-I", RUNNERS[a.runner], "run", "--root", a.root, "--out", os.path.join(a.out, lineage),
+                 "--dtype", a.dtype] + scen + ["--controllers"] + ctrls +
                 ["--seeds", str(a.seeds), "--duration-s", str(a.duration_s), "--reading", "resume-check"] + ck + extra)
 
     def start(lineage, leg):
