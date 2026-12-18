@@ -1,0 +1,45 @@
+[
+ {
+  "name": "first-pass",
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B1-tau-0.1s",
+  "set": {
+   "tau_m_s": 0.1
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B1-tau-5ms",
+  "set": {
+   "tau_m_s": 0.005
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "B1-tau-25s",
+  "set": {
+   "tau_m_s": 25.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ }
+]
