@@ -391,7 +391,7 @@ wheels = [
 [[package]]
 name = "pawtrace"
 version = "0.1.0"
-source = { git = "https://github.com/nynxlabs/pawtrace?rev=998854a#998854aff89fae928afd4b390997ecc661e7c5ae" }
+source = { git = "https://github.com/nynxlabs/pawtrace?rev=b5beffe#b5beffefb57b3b60be14a1bcaf6b1e68035d8b9e" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -655,7 +655,7 @@ provides-extras = ["rl", "signal", "bo"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pawtrace", extras = ["extract"], git = "https://github.com/nynxlabs/pawtrace?rev=998854a" },
+    { name = "pawtrace", extras = ["extract"], git = "https://github.com/nynxlabs/pawtrace?rev=b5beffe" },
     { name = "pytest", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rl-adaptive-dbs", extras = ["rl", "bo"] },

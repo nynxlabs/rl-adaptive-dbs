@@ -23,7 +23,7 @@ dev = [
     "pytest>=8",
     # pawtrace: intake, specs, gates (no package index name yet; pinned to a commit);
     # the extract extra brings pypdfium2 + pillow for `pawtrace extract`
-    "pawtrace[extract] @ git+https://github.com/nynxlabs/pawtrace@998854a",
+    "pawtrace[extract] @ git+https://github.com/nynxlabs/pawtrace@b5beffe",
     "pyyaml>=6.0.3",
     # the tests cover the RL controllers too
     "rl-adaptive-dbs[rl,bo]",
