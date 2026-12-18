@@ -231,11 +231,15 @@ def _git(path, *args):
     return subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True).stdout
 
 
-def twin_state():
-    """(commit, dirty): the twin worktree's HEAD and whether its tracked code differs from it."""
+def code_state(root):
+    """The code a run depends on: the twin worktree's HEAD and whether its tracked code differs from it,
+    and the --root checkout's HEAD and whether its adapters/ or controllers/ differ (tracked or new files):
+    they supply the scenario, the controllers and the measures."""
     head = _git(TWIN_DIR, "rev-parse", "HEAD").strip()
     dirty = _git(TWIN_DIR, "status", "--porcelain", "--untracked-files=no", "--", ".").strip()
-    return head, bool(dirty)
+    root_dirty = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "adapters", "controllers").strip()
+    return dict(twin_commit=head, twin_dirty=bool(dirty), root_commit=_git(root, "rev-parse", "HEAD").strip(),
+                root_dirty=bool(root_dirty))
 
 
 def run_key(a, labels, plan, jax):
@@ -312,6 +316,7 @@ def run(a):
             ck = lane.latest()
         except pck.KeyMismatch as e:
             raise SystemExit("%s: its checkpoints were made with other settings or code (%s); --fresh starts over" % (out, e))
+    code0 = code_state(a.root)  # what the run imported; checked again at the end
     ctrls = make_controllers(bz, labels, vsets)
     high = np.array([float(sets.get("high_nA", HIGH_NA)) for sets in vsets])
     n = int(round(a.duration_s / PERIOD_S))
@@ -382,10 +387,9 @@ def run(a):
     np.savez_compressed(os.path.join(out, "table.tmp.npz"), labels=np.array([label_str(*l) for l in labels]),
                         high_nA=high, **rec)
     os.replace(os.path.join(out, "table.tmp.npz"), os.path.join(out, "table.npz"))
-    twin, dirty = twin_state()
-    meta = dict(kind="biswas2024-twin", dtype=a.dtype, seeds=seeds, twin_commit=twin, twin_dirty=dirty,
-                duration_s=a.duration_s, wall_s=wall, copies=B, root=os.path.abspath(a.root),
-                root_commit=_git(a.root, "rev-parse", "HEAD").strip(), reading=a.reading,
+    code1 = code_state(a.root)
+    meta = dict(kind="biswas2024-twin", dtype=a.dtype, seeds=seeds, **code0, code_changed_during_run=code1 != code0,
+                duration_s=a.duration_s, wall_s=wall, copies=B, root=os.path.abspath(a.root), reading=a.reading,
                 controllers=[c.describe() for c in ctrls[:: max(1, len(seeds))]],
                 variants=[dict(name=nm, set=sets, controllers=cs) for nm, sets, cs in plan],
                 variants_file=os.path.abspath(a.variants) if a.variants else None,
@@ -483,24 +487,43 @@ def compare(a):
     if any(c["variants"] != [dict(name=FIRST_PASS, set={}, controllers=list(LABELS))] for c in chunks):
         raise SystemExit("compare takes the first pass of all five controllers only")
     vpath = os.path.join(a.out, VERDICT)
-    if held:
+    tseeds = sorted(s for c in chunks for s in c["seeds"])
+    judged = bool(held) or any(s in JUDGMENT_SEEDS for s in tseeds)
+    # the judgment itself: NEURON 5-9 against twin 100-131 in double-single, once; any other look at the
+    # held-out NEURON seeds or the judgment's twin seeds (the float64 spot check, all 10 NEURON seeds
+    # pooled, development seeds against the judgment run) only after it, with its verdict file
+    primary = (judged and nseeds == list(range(5, 10)) and tseeds == list(JUDGMENT_SEEDS)
+               and dtypes == {"f64+cableds"} and not a.after_verdict)
+    if judged:
         if not a.held_out_final:
-            raise SystemExit("NEURON seeds %s are held out: judged once, with --held-out-final <frozen twin commit>" % held)
-        if os.path.exists(vpath):
-            raise SystemExit("%s exists: the held-out judgment has run (judged once)" % vpath)
+            raise SystemExit("held-out NEURON seeds (5-9) or the judgment's twin seeds (%d-%d): only with "
+                             "--held-out-final <frozen twin commit>" % (JUDGMENT_SEEDS[0], JUDGMENT_SEEDS[-1]))
+        now = code_state(a.root)
         for c in chunks:
-            if not c["twin_commit"].startswith(a.held_out_final) or c.get("twin_dirty", True):
-                raise SystemExit("a chunk ran on twin %s%s, not the frozen %s" % (
-                    c["twin_commit"][:12], " (dirty)" if c.get("twin_dirty", True) else "", a.held_out_final))
-            if any(s not in JUDGMENT_SEEDS for s in c["seeds"]):
-                raise SystemExit("the judgment uses the pre-registered twin seeds %d-%d only" % (
-                    JUDGMENT_SEEDS[0], JUDGMENT_SEEDS[-1]))
+            bad = [k for k in ("twin_dirty", "root_dirty", "code_changed_during_run") if c.get(k, True)]
+            if not c["twin_commit"].startswith(a.held_out_final) or bad:
+                raise SystemExit("a chunk ran on twin %s (%s), not the frozen %s, clean" % (
+                    c["twin_commit"][:12], ", ".join(bad) or "other commit", a.held_out_final))
+            if c["root_commit"] != now["root_commit"] or now["root_dirty"]:
+                raise SystemExit("--root is not the clean checkout the run used (%s): the measures come from it" % (
+                    c["root_commit"][:12]))
+        if primary and os.path.exists(vpath):
+            raise SystemExit("%s exists: the held-out judgment has run (judged once)" % vpath)
+        if not primary:
+            if not a.after_verdict:
+                raise SystemExit("this look at held-out data isn't the judgment (NEURON 5-9, twin %d-%d, f64+cableds): "
+                                 "it comes after it, with --after-verdict <its %s>" % (
+                                     JUDGMENT_SEEDS[0], JUDGMENT_SEEDS[-1], VERDICT))
+            with open(a.after_verdict) as fh:
+                v0 = json.load(fh)
+            if v0.get("kind") != "biswas2024_twin_vs_neuron" or not v0.get("judgment") or \
+                    not v0.get("twin_commit", "").startswith(a.held_out_final):
+                raise SystemExit("%s is not the judgment's verdict for twin %s" % (a.after_verdict, a.held_out_final))
     tm = twin_measures(a.root, a.out, a.allow_code_root)
     twin = [m for (_, _), m in sorted(tm.items())]
     ref = list(neuron_measures(a.root, a.neuron, nseeds, allow_code=a.allow_code_root).values())
     off_b = float(np.mean(column(ref, "beta_mean_uV", "off")))
     rows = []
-    print("twin %s, %d seeds; NEURON seeds %s" % (dtypes.pop(), len(twin), a.neuron_seeds))
     for group, table in (("primary", PRIMARY), ("secondary", SECONDARY)):
         for metric, cs, *rule in table:
             for c in cs:
@@ -512,21 +535,25 @@ def compare(a):
                                  twin_sd=float(x.std(ddof=1)), neuron_mean=float(y.mean()),
                                  neuron_sd=float(y.std(ddof=1)), diff=float(diff), lo=float(lo), hi=float(hi),
                                  delta=dl, verdict=v))
-                print("%-9s %-26s %-15s twin %-10.4g ref %-10.4g diff %+.3g  CI90 [%+.3g, %+.3g]  delta %-8s %s" % (
-                    group, metric, c, x.mean(), y.mean(), diff, lo, hi, "-" if dl is None else "%.3g" % dl, v))
     prim = [r for r in rows if r["group"] == "primary"]
     overall = "pass" if all(r["verdict"] == "pass" for r in prim) else (
         "fail" if any(r["verdict"] == "fail" for r in prim) else "inconclusive")
+    res = dict(kind="biswas2024_twin_vs_neuron", judgment=primary, overall=overall, neuron_seeds=nseeds,
+               twin_seeds=sorted(s for _, s in tm), twin_dtype=chunks[0]["dtype"], twin_commit=chunks[0]["twin_commit"],
+               root_commit=chunks[0]["root_commit"], held_out_final=a.held_out_final, after_verdict=a.after_verdict,
+               wall_s=[c["wall_s"] for c in chunks], copies=[c["copies"] for c in chunks], rows=rows)
+    if primary:  # locked before anything is shown, so a failure after this can't leave an unlocked look
+        with open(vpath, "x") as fh:
+            json.dump(res, fh, indent=1)
+    print("twin %s, %d seeds; NEURON seeds %s%s" % (res["twin_dtype"], len(twin), a.neuron_seeds,
+                                                    " (the held-out judgment)" if primary else ""))
+    for r in rows:
+        print("%-9s %-26s %-15s twin %-10.4g ref %-10.4g diff %+.3g  CI90 [%+.3g, %+.3g]  delta %-8s %s" % (
+            r["group"], r["metric"], r["controller"], r["twin_mean"], r["neuron_mean"], r["diff"], r["lo"], r["hi"],
+            "-" if r["delta"] is None else "%.3g" % r["delta"], r["verdict"]))
     print("overall (%d primary): %s" % (len(prim), overall))
-    res = dict(kind="biswas2024_twin_vs_neuron", overall=overall, neuron_seeds=nseeds, twin_seeds=sorted(
-        s for _, s in tm), twin_dtype=chunks[0]["dtype"], twin_commit=chunks[0]["twin_commit"],
-        held_out_final=a.held_out_final, wall_s=[c["wall_s"] for c in chunks], copies=[c["copies"] for c in chunks],
-        rows=rows)
     if a.json:
         with open(a.json, "w") as fh:
-            json.dump(res, fh, indent=1)
-    if held:
-        with open(vpath, "x") as fh:
             json.dump(res, fh, indent=1)
 
 
@@ -701,6 +728,8 @@ def main():
     c.add_argument("--neuron", required=True, help="the plant runner's runs/biswas2024")
     c.add_argument("--neuron-seeds", required=True, help="a-b; seeds 5-9 are the held-out set")
     c.add_argument("--held-out-final", help="the frozen twin commit the held-out judgment runs on")
+    c.add_argument("--after-verdict", help="the judgment's VERDICT-heldout.json: required for any other look at "
+                                           "held-out data (the float64 spot check, all 10 NEURON seeds pooled)")
     c.add_argument("--json")
     g = sub.add_parser("gaps", help="the phase-2 gap tests on a --variants run (studies/README.md)")
     g.add_argument("--root", required=True)

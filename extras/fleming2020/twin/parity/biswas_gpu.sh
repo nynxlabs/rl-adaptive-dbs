@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Biswas & An 2024 on the twin, the parity runs (PARITY.md § Biswas & An 2024 on the twin), one GPU job,
 # from extras/fleming2020 of a worktree frozen at the twin commit to be judged:
-#   scruff --bg --gpu --research --priority low --time-limit 14h -n fleming-biswas-parity \
+#   scruff --bg --gpu --research --priority low --time-limit 16h -n fleming-biswas-parity \
 #     bash twin/parity/biswas_gpu.sh <paper-only checkout with adapters/ and controllers/> <out dir> \
 #       <the plant runner's runs/biswas2024> [stages]
 # stages (default "dev heldout spot"):
 #   dev      twin seeds 0-15, double-single, the five controllers (against NEURON 0-4, development);
 #   heldout  twin seeds 100-131, double-single (the judgment run; compared once, by hand, with
 #            `biswas2024.py compare --held-out-final <commit>` after the development look);
-#   spot     twin seeds 100-107 in float64 (the float64 spot check, reported only).
+#   spot     twin seeds 100-107 in float64 (the float64 spot check, reported only; compared after the
+#            judgment, with --after-verdict).
+# The stages' limits add to 15 h, inside the job's 16 h.
 # Refuses to start with uncommitted twin code: the runs record the commit they ran on.
 set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
@@ -20,6 +22,9 @@ STAGES=${4:-dev heldout spot}
 case "$OUT" in /*) ;; *) echo "out dir must be absolute"; exit 2 ;; esac
 if [ -n "$(git status --porcelain --untracked-files=no -- twin)" ]; then
   echo "uncommitted twin code; commit (and freeze) first"; git status --short -- twin; exit 2
+fi
+if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=all -- adapters controllers)" ]; then
+  echo "uncommitted changes in $ROOT's adapters/ or controllers/ (the scenario, controllers and measures)"; exit 2
 fi
 mkdir -p "$OUT"
 echo "$(date -Is) biswas parity runs ($STAGES), twin $(git rev-parse HEAD), root $(git -C "$ROOT" rev-parse --short HEAD)"

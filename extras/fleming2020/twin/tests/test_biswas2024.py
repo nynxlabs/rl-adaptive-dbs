@@ -4,6 +4,7 @@
 state, and the copies' scoring through the core's measures (studies/biswas2024.py)."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -41,7 +42,7 @@ def test_controller_state_round_trip():
     a.reset(0), b.reset(0)
     for x in xs[:30]:
         a.act(obs(x))
-    bw.load_controller_state([b], [bw.controller_state(a)])
+    bw.load_controller_state([b], json.loads(json.dumps([bw.controller_state(a)])))  # as runner.json holds it
     assert [a.act(obs(x)).amplitude for x in xs[30:]] == [b.act(obs(x)).amplitude for x in xs[30:]]
 
 
