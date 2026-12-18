@@ -735,3 +735,27 @@ with the twin's own first pass on the same seeds.
 **Speed.** The judgment batch's wall time (steady states included, 160 copies x 30 s) against
 NEURON's for the same design (the plant runner took about 42 h of wall time for 5 seeds x 5
 controllers).
+
+### Run plan and development checks (dec 18 2026, before any twin Biswas number was looked at)
+
+- **Controllers against NEURON's logs** (`biswas2024.py replay`, NEURON seeds 0-4, every controller): the
+  ARV each NEURON run logged, fed through the controllers this runner builds, gives the logged command
+  and delivered current at every one of the 1,500 calls, exactly (difference 0), and each controller's
+  settings equal the run's. So any twin-NEURON difference comes from the plant, not the controller side.
+- **Kill and resume** (`parity/resume_check.py --runner biswas2024`, CPU, float64, on-off and dual,
+  seed 0, 1 s, a save every 10 calls): a run SIGKILLed after its save at call 19 resumed from 19; one
+  sent SIGTERM after call 9 saved at 11, exited 75 and resumed; all 6 arrays of both, and of a run with
+  checkpoints off, are bit-identical to the straight run's. **Pass.** A save of 2 copies is 2.4 MB
+  and takes 0.04 s.
+- **Clean-context review** of the runner: 7 findings, all fixed (the held-out guards and the runs'
+  provenance; a3f6791).
+- **Frozen for the judgment: a3f6791**, run from its own worktree (`.worktrees/fleming-biswas-run`,
+  which also serves as `--root`), so later commits can't reach the GPU job.
+- **One GPU job** (`parity/biswas_gpu.sh`), queued behind the gap sweep: the development batch (twin
+  seeds 0-15), then the judgment batch (100-131), then the float64 spot check (100-107). The judgment
+  batch runs before we look at the development batch, to save a second wait for the GPU. The
+  judgment's compare comes only after the development look. If that look finds a bug in the runner,
+  the judgment batch is discarded unread (its folder is never compared or opened), and the fix, a new
+  frozen commit and a new judgment run are recorded here first.
+- **Float64 on the CPU** (twin seeds 0-4, the five controllers): development only, beside the
+  double-single development batch.
