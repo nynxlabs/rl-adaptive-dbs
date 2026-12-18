@@ -759,3 +759,17 @@ controllers).
   frozen commit and a new judgment run are recorded here first.
 - **Float64 on the CPU** (twin seeds 0-4, the five controllers): development only, beside the
   double-single development batch.
+
+### Development look: float64 on the CPU (dec 18 2026)
+
+Twin seeds 0-4 in float64 on the CPU (a3f6791's code; five 5-copy chunks, `runs/biswas-dev-f64-cpu/`,
+2 threads each, 2.6-3.7 h of wall time per seed) against NEURON's development seeds 0-4, with the
+pre-registered test (`compare --neuron-seeds 0-4`): **all 19 primary numbers inside their deltas**, the
+widest relative to its delta being the dual LIF's power (twin 47.6 % of open loop vs NEURON 49.5 %,
+90 % interval [-9.2, +5.2] points against +-12.4). The on-off LIF sits at its cap on the twin too
+(100.0 % of open-loop power vs NEURON's 97.1 %; mean current 2.45 vs 2.42 mA). The dual reset's MSE
+runs highest (66.3 % vs 59.8 % of off, interval [+1.0, +12.2] against +-14.9). This look found
+nothing to fix in the runner. It is development only, n = 5 on each side, and decides nothing; the
+double-single development batch and the judgment are the GPU job's. (Four of the chunks record
+`code_changed_during_run`: documentation commits landed in this worktree, their `--root`, while they
+ran; the twin code and `adapters/`, `controllers/` were unchanged.)
