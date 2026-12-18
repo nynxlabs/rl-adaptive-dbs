@@ -190,6 +190,31 @@ def test_reuse_refuses_another_plant_version(tmp_path):
                      load_only=True)
 
 
+def test_reuse_takes_an_earlier_version_the_plant_vouches_for(tmp_path):
+    sc = S1.scaled(0.01)
+    ctrl = SelfTuningController.self_tuning(sc.target_uV, **MOCK)
+    first = run_scenario(lambda d: VersionedPlant(MockConfig(), seed=0), ctrl, sc, seed=0,
+                         out_dir=tmp_path, run_id="v")
+
+    class Vouches(VersionedPlant):
+        version = "b"
+
+        def accepts_identity(self, old):
+            return old == {"model": "a"}
+
+    class Other(Vouches):
+        version = "c"
+
+        def accepts_identity(self, old):
+            return False
+    again = run_scenario(lambda d: Vouches(MockConfig(), seed=0), ctrl, sc, seed=0, out_dir=tmp_path,
+                         run_id="v", load_only=True)
+    assert again.complete and again.steps == first.steps
+    with pytest.raises(ValueError, match="another plant version"):
+        run_scenario(lambda d: Other(MockConfig(), seed=0), ctrl, sc, seed=0, out_dir=tmp_path, run_id="v",
+                     load_only=True)
+
+
 def test_load_only_never_runs_and_checks_settings(tmp_path):
     sc = S1.scaled(0.01)
     ctrl = SelfTuningController.self_tuning(sc.target_uV, **MOCK)

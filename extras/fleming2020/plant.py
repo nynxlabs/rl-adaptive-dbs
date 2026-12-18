@@ -57,6 +57,22 @@ CHECKPOINT_FORMAT = "fleming2020-plant-checkpoint/1"
 # What a run's results depend on, besides its settings: our glue (the model process's side and
 # this one), the patches we apply and the upstream pin (fetch.py holds the commit)
 IDENTITY_FILES = ("stepper.py", "runner.py", "_boot.py", "plant.py", "fetch.py")
+# Saved runs made at an earlier plant version that this one reproduces exactly, by model_sha256.
+# A run with one of these identities (and the same memory mode) is reused as if it were made now;
+# checkpoints never carry over (they must match `identity` exactly).
+COMPATIBLE_IDENTITIES = {
+    # The identity before checkpoints, which hashed only the patches and stepper.py: it covers the
+    # versions from the first stepped driver up to the watchdog fix fbcf3e1, with whatever glue
+    # they had then (our saved Biswas & An runs were made with that fix). Since then: checkpoint
+    # save/resume, which `pawtrace resume-check` shows is bit-identical after a kill and resume on
+    # both runners (dec 17 2026: Biswas & An onoff-lif and Table 2 s2 self-tuning, every series at
+    # rtol 0), and each current source played once instead of on every call. Checked dec 17 2026:
+    # 1 s runs of the Biswas & An panel on this version (seed 0; off, open loop, on-off LIF; high
+    # drive) match the first 50 steps of the 30 s runs saved with it in all 20 per-step series,
+    # bit for bit. Not checked: later steps, other seeds, the dual LIF labels, drive switches.
+    "b5b12a8777c7559acc9a93bafeb966b4971946d18c0dc9090b52ac641b14751a":
+        "before checkpoints (up to fbcf3e1); same dynamics (resume-check + 50-step match, dec 17 2026)",
+}
 PERIOD_S = 0.02            # the script's controller_sampling_time (20 ms)
 FS_HZ = 2000.0             # the script's LFP sampling (rec_sampling_interval 0.5 ms)
 DBS_ONSET_AFTER_SS_MS = 2020.0  # first controller call: steady state + 2000 ms window + 20 ms
@@ -302,6 +318,16 @@ class FlemingPlant:
         for f in sorted((HERE / "patches").glob("*.patch")) + [HERE / name for name in IDENTITY_FILES]:
             h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
         return {"model_sha256": h.hexdigest(), "bounded": self.bounded}
+
+    def accepts_identity(self, old: dict | None) -> bool:
+        """Whether a saved run made at plant identity ``old`` can be reused as if made now: this
+        version's identity, or an earlier one in ``COMPATIBLE_IDENTITIES`` with the same memory mode."""
+        if not isinstance(old, dict):
+            return False
+        if old == self.identity:
+            return True
+        return set(old) == {"model_sha256", "bounded"} and old["bounded"] == self.bounded \
+            and old["model_sha256"] in COMPATIBLE_IDENTITIES
 
     @property
     def capabilities(self) -> PlantCapabilities:

@@ -527,3 +527,15 @@ def test_a_checkpoint_the_model_cant_write_is_an_error_and_the_run_goes_on(tmp_p
         assert r.observation.values["beta_arv"].size
     finally:
         p.close()
+
+
+def test_a_saved_run_from_a_vouched_for_version_is_accepted(tmp_path):
+    p = make(tmp_path)
+    old = next(iter(plant_mod.COMPATIBLE_IDENTITIES))
+    assert p.accepts_identity(p.identity)
+    assert p.accepts_identity({"model_sha256": old, "bounded": p.bounded})
+    assert not p.accepts_identity({"model_sha256": old, "bounded": not p.bounded})   # memory mode differs
+    assert not p.accepts_identity({"model_sha256": "0" * 64, "bounded": p.bounded})
+    assert not p.accepts_identity({"model_sha256": old, "bounded": p.bounded, "extra": 1})
+    assert not p.accepts_identity(None)
+    assert old != p.identity["model_sha256"]

@@ -355,7 +355,11 @@ Start all twelve as background processes of one job. Each process gets its own m
 per-seed lock lets only one of them check or rebuild the steady state at a time. A saved run is reused
 only when its settings and the plant's `identity` match: the patches, our glue on both sides of the pipe
 (`stepper.py`, `runner.py`, `_boot.py`, `plant.py`, and `fetch.py` with the upstream pin) and the memory
-mode. A stopped run resumes from its newest checkpoint when started again the same way (`--fresh` starts
+mode. Runs saved at an earlier version that this one reproduces exactly are accepted too:
+`COMPATIBLE_IDENTITIES` in `plant.py` lists them with the evidence. So far that is fbcf3e1, the version before
+checkpoints. On this version, 1 s Biswas & An runs (seed 0; off, open loop, on-off LIF) match the first 50
+steps of the saved 30 s runs in all 20 per-step series, bit for bit. Checkpoints never carry over between
+versions. A stopped run resumes from its newest checkpoint when started again the same way (`--fresh` starts
 it over); § Checkpoints.
 
 **Smoke tool:** `plant_smoke.py` drives the plant through a fixed amplitude and drive plan and saves

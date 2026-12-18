@@ -410,7 +410,8 @@ def run_scenario(
       without a finished run (crashed, killed, or still running elsewhere) raises unless
       `restart`, which moves it aside (`.jsonl.stale-N`) and starts over. A finished run is also
       refused when the plant declares an `identity` (what its runs depend on) that differs from
-      the saved one.
+      the saved one, unless the plant's `accepts_identity(saved)` vouches for it (an earlier
+      version shown to give the same results).
     - `load_only`: never start a run; return the checked saved run, or None if there is none.
     - `checkpoints`: a `pawtrace.checkpoint.Checkpoints` store, or None. When the plant and the
       controller can be checkpointed (`save_checkpoint` / `load_checkpoint`), the run saves its
@@ -453,9 +454,11 @@ def run_scenario(
             if old.fingerprint() != want:
                 raise ValueError(f"{done} holds a run with other settings; use another run_id or move it")
             if plant_factory is not None:
-                ident = _plant_info(plant_factory(scenario.drive))["identity"]
-                if (old.plant or {}).get("identity") != ident:
-                    raise ValueError(f"{done} was run on another plant version ({(old.plant or {}).get('identity')} "
+                probe = plant_factory(scenario.drive)
+                ident, was = _plant_info(probe)["identity"], (old.plant or {}).get("identity")
+                accepts = getattr(probe, "accepts_identity", None)   # plants may vouch for earlier versions
+                if was != ident and not (accepts is not None and accepts(was)):
+                    raise ValueError(f"{done} was run on another plant version ({was} "
                                      f"vs {ident}); use another run_dir or move it")
             if (reuse or load_only) and old.complete:
                 if checkpoints is not None and not load_only:   # stopped between saving and cleaning up
