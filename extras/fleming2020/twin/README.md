@@ -61,7 +61,13 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
   saves through pawtrace's checkpoint store every 30 min of wall time and resumes a stopped chunk from
   its newest checkpoint; SIGUSR1 or SIGTERM makes it checkpoint after the current call and exit 75
   (`checkpoint.StopRequest`), to free the GPU and resume later. `parity/resume_check.py` is the
-  kill-and-resume proof (PARITY.md § Checkpoints).
+  kill-and-resume proof (PARITY.md § Checkpoints). The Biswas & An 2024 runner (below) saves the same way.
+- **Biswas & An 2024:** `studies/biswas2024.py` runs that paper's controller comparison (DBS off, open
+  loop at 2.5 mA, the on-off LIF, the dual LIF and its reset reading; 30 s, current control at
+  0.5 kOhm) with the core's scenario, controllers and measures imported unchanged, and scores each
+  seed with the core's `measures()`. `compare` tests it against the plant runner's NEURON runs,
+  `gaps` scores the gap-test variants, `replay` checks the controllers against NEURON's logs. Design,
+  parity test and results: PARITY.md § Biswas & An 2024 on the twin; gap tests: studies/README.md.
 - **Batch size:** a copy's run shouldn't depend on how many copies share its batch, so nothing in a
   step mixes copies, and the LFP is summed cell by cell in a fixed order rather than as a dot (whose
   summation order XLA picks per shape). `parity/batch_identity.py` checks it bit for bit on the Table 2
