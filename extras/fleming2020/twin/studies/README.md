@@ -644,3 +644,43 @@ Each comes with what the twin shows; ledger question ids in brackets.
    pulse train or of the amplitude?
 5. **Below the lower target, does the dual LIF's current ramp down or reset?** [q.decrease] Ramp:
    power 49 % (44 printed); reset: 14 %. The ramp fits the printed power and SE, the reset the MSE.
+
+## Biswas & An 2024: drive x ramp sensitivity map (pre-registered dec 19 2026)
+
+Written and committed before any run of it. The gap tests left two readings that move the on-off
+LIF's power toward the printed 81 %: a lower cortical drive (B4) and a slower LIF ramp (B1). This
+map crosses the two on a finer grid to show **how the printed numbers move together across both**,
+for the author questions 1 and 2 above. It is a sensitivity map on the twin, not a fit: **every cell
+is reported, no cell is picked as "best", nothing is adopted**, and no ledger value or panel
+changes. The twin passed parity at the first pass's settings only, so each cell is a labelled twin
+reading.
+
+**Grid** (`studies/biswas2024_grid.json`): constant drive 0.225, 0.2275, 0.230, 0.2325 and 0.235 nA
+x tau_m 5 s (the first pass's reading, a 1 mA/s ramp), 7.5, 10 and 15 s (0.67, 0.5 and 0.33 mA/s):
+20 cells. Each cell runs on-off, dual and dual reset; each drive level also runs DBS off and open
+loop once, which score every cell at that level (same seed). The in-batch first pass (0.245 nA, 5 s,
+all five controllers) rides along. 75 copies a seed.
+
+**Seeds:** twin seeds 0-15, the gap tests' seeds, double-single. The map reuses them on purpose:
+the cells at 0.230 and 0.235 nA with tau_m 5 s, and the first pass, repeat runs of the gap tests,
+so they check the run (reported: the largest difference from the gap tests' numbers; identical is
+expected, and a difference beyond one seed sd is a bug to explain before the map is reported).
+
+**Numbers per cell** (per seed, then mean and seed sd over the 16 seeds): power % of open loop
+(pulse) and MSE % of off (rectified, the first pass's reading) for on-off and dual: the **four
+headline numbers**, printed 81, 44, 11 and 30. Also reported, outside the headline: SE (printed
+numerator, %/uW pulse) for open loop, on-off and dual (printed 1.8, 6.5, 8.57); the signed MSE (the
+B6 reading); dual reset against the dual's printed numbers (the B5 reading); the DBS-off mean ARV
+and the LIF mean amplitude.
+
+**Hit rule.** A printed number is *hit* by a cell when |cell mean - printed| <= that number's seed
+sd in that cell (one typical single run could print it; the paper reports one run), and *near* when
+within two seed sd. A cell *hits all four* when it hits all four headline numbers. The output lists
+every cell in grid order with its hits; it has no ranking and no best-cell line. If no cell hits all
+four, that is the result.
+
+**Budget and safety.** 1,200 copies in four 4-seed batches of 300 (about 2.5 h each from the gap
+tests' rate of 280 copies in 8,380 s), checkpoints every 30 min with only the newest kept, each run
+stopping cleanly (checkpoint, exit 75) if free disk falls under 10 GB, and refusing to start under
+it. A float64 spot check, reported only: the first pass and the 0.230 nA row (all four ramps), seeds
+0-3.
