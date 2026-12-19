@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Biswas & An 2024 drive x ramp sensitivity map on the twin (studies/README.md § Biswas & An 2024: drive
 # x ramp sensitivity map), one GPU job, from extras/fleming2020 of a worktree at a committed twin:
-#   scruff --bg --gpu --research --priority low --time-limit 20h -n fleming-biswas-grid \
+#   (in our job queue: GPU, low priority, 20h limit) \
 #     bash twin/parity/biswas_grid_gpu.sh <paper-only checkout> <out dir> <the judgment's VERDICT-heldout.json> \
 #       <the gap tests' out dir>
 # Four 4-seed batches (twin seeds 0-15, 300 copies each, double-single), each scored as soon as it ends
@@ -10,8 +10,9 @@
 # to start, or checkpoints and exits 75, under 10 GB free disk, and the job stops there (the same
 # command resumes). The stages' limits add to 19 h, inside the job's 20 h.
 set -u
-export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
+. twin/parity/limit.sh   # limit: our job queue's timeout, or coreutils timeout
 ROOT=${1:?paper-only checkout}
 OUT=${2:?out dir}
 VERDICT=${3:?the parity judgment verdict file}
@@ -34,9 +35,9 @@ echo "$(date -Is) biswas drive x ramp map, twin $(git rev-parse HEAD), root $(gi
 RUN="twin/.venv/bin/python -I twin/studies/biswas2024.py run --root $ROOT --checkpoint-keep 1 --min-free-gb $MIN_FREE_GB"
 GRID="twin/.venv/bin/python -I twin/studies/biswas2024.py grid --root $ROOT"
 stage() {  # name limit log args...: one run; stop the job on a low-disk exit
-  local name=$1 limit=$2 log=$3; shift 3
+  local name=$1 lim=$2 log=$3; shift 3
   local t0; t0=$(date +%s)
-  scruff timeout "$limit" $RUN "$@" > "$log" 2>&1
+  limit "$lim" $RUN "$@" > "$log" 2>&1
   local rc=$?
   echo "$(date -Is) $name rc=$rc $(( $(date +%s) - t0 ))s, $(df -BG --output=avail "$OUT" | tail -1 | tr -d ' ') free"
   if grep -qE "under $MIN_FREE_GB GB free|refusing to start" "$log"; then

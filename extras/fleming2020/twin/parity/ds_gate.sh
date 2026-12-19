@@ -3,8 +3,8 @@
 # Copyright (c) 2026 nynxlabs LLC
 #
 # Gates 1-3 of the double-single cable spike (PARITY.md § Double-single cable), as one GPU job (it runs
-# python itself; queue it, don't nest scruff):
-#   scruff --bg --gpu --research --priority low --time-limit 4h -n fleming-ds-gate -- \
+# python itself; queue it, don't nest the queue):
+#   (in our job queue: GPU, low priority, 4h limit) \
 #     bash twin/parity/ds_gate.sh [OUT] [NEURON_B_DIR]
 #   bash twin/parity/ds_gate.sh --smoke [OUT] ...   # CPU plumbing check: tiny runs, no GPU; judges nothing
 #
@@ -34,7 +34,7 @@ PY=$HERE/twin/.venv/bin/python
 SPEC=f64+cableds
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-# scruff passes no custom environment: set it per command. Reserve the card up front (WSL2 slows badly
+# Our job queue passes no custom environment to jobs: set it per command. Reserve the card up front (WSL2 slows badly
 # when the pool grows on demand); speed.py does it in its own children.
 GPUENV=(env XLA_PYTHON_CLIENT_PREALLOCATE=true XLA_PYTHON_CLIENT_MEM_FRACTION=0.95)
 SMOKEENV=("${GPUENV[@]}" JAX_PLATFORMS=cuda,cpu)  # the interpret-mode reference runs on the CPU device

@@ -52,7 +52,7 @@ def one(dtype, B, reps):
 
 
 def run_child(dtype, B, reps, cpu=False):
-    # reserve the card up front: under WSL2, growing the pool on demand (scruff --gpu sets
+    # reserve the card up front: under WSL2, growing the pool on demand (our job queue's GPU jobs set
     # PREALLOCATE=false) makes steps 25-50x slower once the pool passes ~4 GB
     env = dict(os.environ, XLA_PYTHON_CLIENT_MEM_FRACTION="0.95", XLA_PYTHON_CLIENT_PREALLOCATE="true")
     if cpu:

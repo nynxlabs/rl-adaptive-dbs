@@ -5,7 +5,7 @@
 # own batch (gaptests_settle.json, 4 copies per seed; GAPTESTS_NO_SETTLE=1 skips it), then the CPU
 # scoring; the script exits with the first failing rc. A finished chunk (its table.json) is skipped on
 # a rerun. Start detached, from extras/fleming2020:
-#   scruff --bg --gpu --research --priority low --time-limit 26h -n fleming-gaptests \
+#   (in our job queue: GPU, low priority, 26h limit) \
 #     bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
 # Settings (environment):
 #   GAPTESTS_CHUNKS="first-seed:count ..."  main batches (default "0:4", the 4-seed pass of dec 16)
@@ -13,7 +13,7 @@
 #   GAPTESTS_DTYPE                           f64 (default) or f64+cableds (PARITY.md § Double-single cable)
 #   GAPTESTS_OUT                             variant chunks (default twin/runs/table2-f64-gaptests/reruns)
 #   GAPTESTS_FIRST, GAPTESTS_VERDICT         the stored first pass and the step (c) verdict that unseals it
-#   GAPTESTS_LIMIT                           scruff timeout per batch (default 16h)
+#   GAPTESTS_LIMIT                           time limit per batch (default 16h)
 #   GAPTESTS_SCORE_EACH=1                    score after every batch too, so a stopped job leaves a reading
 # The 16-seed sweep (README § Gap tests: the 16-seed sweep, pre-registered dec 17 2026) runs from the
 # feature/fleming-gap-sweep worktree with GAPTESTS_DTYPE=f64+cableds, GAPTESTS_CHUNKS="4:4 8:4 12:4 0:4",
@@ -21,16 +21,17 @@
 # Launch for it (about 36 GPU h extrapolated, so a 50 h limit; absolute paths, since this script cd's into
 # its own worktree, which has no runs):
 #   J=<fleming-jax worktree>/extras/fleming2020/twin/runs
-#   scruff --bg --gpu --research --priority low --time-limit 50h -n fleming-gapsweep env \
+#   (in our job queue: GPU, low priority, 50h limit) env \
 #     GAPTESTS_DTYPE=f64+cableds "GAPTESTS_CHUNKS=4:4 8:4 12:4 0:4" GAPTESTS_SETTLE=0:16 GAPTESTS_LIMIT=11h \
 #     GAPTESTS_SCORE_EACH=1 GAPTESTS_OUT=$J/table2-ds-gapsweep/reruns GAPTESTS_FIRST=$J/table2-f64/table2 \
 #     GAPTESTS_VERDICT=$J/verdict-c/f64.json bash twin/studies/gaptests_queue.sh <paper-only selftuning checkout>
-# (`env` inside the command: scruff passes no GAPTESTS_* from the caller's environment; without them the
+# (`env` inside the command: our job queue passes no GAPTESTS_* from the caller's environment; without them the
 # script runs its defaults, and here refuses the missing relative paths.)
-# Pauses: `scruff timeout` stops its clock while scruff pauses the job.
+# Pauses: `limit` (twin/parity/limit.sh) stops its clock while the job queue pauses the job.
 set -u
-export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
+. twin/parity/limit.sh   # limit: our job queue's timeout, or coreutils timeout
 ROOT=${1:?selftuning checkout (paper-only)}
 CHUNKS=${GAPTESTS_CHUNKS:-0:4}
 SETTLE=${GAPTESTS_SETTLE:-0:4}
@@ -63,7 +64,7 @@ score() {  # into .new files, moved over the last reading only when the scorer s
 for c in $CHUNKS; do
   s0=${c%:*} n=${c#*:}
   t0=$(date +%s)
-  scruff timeout "$LIMIT" twin/.venv/bin/python -I twin/studies/selftuning.py run --root "$ROOT" --out "$OUT" \
+  limit "$LIMIT" twin/.venv/bin/python -I twin/studies/selftuning.py run --root "$ROOT" --out "$OUT" \
     --seed-start "$s0" --seeds "$n" --dtype "$DTYPE" --variants twin/studies/gaptests_variants.json \
     --reading gap-tests > "$OUT.seeds$s0.log" 2>&1
   rc=$?
@@ -76,7 +77,7 @@ done
 if [[ -z ${GAPTESTS_NO_SETTLE:-} ]]; then
   s0=${SETTLE%:*} n=${SETTLE#*:}
   t0=$(date +%s)
-  scruff timeout "$LIMIT" twin/.venv/bin/python -I twin/studies/selftuning.py run --root "$ROOT" --out "$OUT/settle" \
+  limit "$LIMIT" twin/.venv/bin/python -I twin/studies/selftuning.py run --root "$ROOT" --out "$OUT/settle" \
     --seed-start "$s0" --seeds "$n" --dtype "$DTYPE" --variants twin/studies/gaptests_settle.json \
     --reading gap-tests > "$OUT.settle.log" 2>&1
   rc=$?

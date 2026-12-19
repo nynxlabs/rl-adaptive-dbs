@@ -109,7 +109,11 @@ controllers clip). The authors' own `Controllers.py` classes work on it unchange
 Its own uv project (Python 3.12, `jax[cuda12]`), separate from the model's Python 3.8 `.venv`:
 
     cd extras/fleming2020/twin && uv sync
-    scruff --test .venv/bin/python -m pytest -q tests
+    .venv/bin/python -m pytest -q tests
+
+The long runs' job scripts (`parity/*.sh`, `studies/*_queue.sh`) ran through our job queue (on our
+machine, scruff), which pauses research jobs for other work; `parity/limit.sh` uses the queue's
+pause-aware timeout when it is installed and coreutils `timeout` otherwise, so the scripts run anywhere.
 
 The parity harnesses (`neuron_ref.py`, `neuron_net.py`) run in the model's `.venv` with the authors'
 code; `parity/*.py` run in the twin's environment. Commands and results: [PARITY.md](PARITY.md).

@@ -83,7 +83,7 @@ tiers:
     what: "per seed s, from its own steady state ss(s), an open-loop run (Constant 2.5 mA) and a closed-loop run (the script's PI), 3.52 s after a 6 s steady state, DBS from the first controller call at 2.02 s, no membrane noise after the steady state on either side; windows OFF [0.9, 1.9) s, OL and CL [2.42, 3.42) s (design as amended dec 11 2026: the first design's seeds shared 5 steady states and NEURON's turned out bit-identical per steady state)"
     tolerance: "pre-registered in twin/PARITY.md before any (c) data: per metric, the Welch 90 % confidence interval of mean(twin) - mean(NEURON) must sit inside +-delta. Rates: max(10 % of NEURON's mean, 1 spike/s). Beta B and B_ctrl: max(15 % of NEURON's mean for that condition, 5 % of NEURON's OFF mean). Mean amplitude A: max(15 %, 0.1 mA). Mean squared amplitude P: 25 %. Interval containing 0 but crossing delta = inconclusive; excluding 0 and crossing = fail. Unchanged by the dec 11 amendment."
     command:
-      neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 40h bash twin/parity/neuron_c_queue.sh <out-root> 5 15 (steady states ss5..ss15 by runner.py steady-state --seed s, then OL and CL per seed; seeds 0-4 are the runs kept from the first design, from the existing ss0..ss4)"
+      neuron: "bash twin/parity/neuron_c_queue.sh <out-root> 5 15 (steady states ss5..ss15 by runner.py steady-state --seed s, then OL and CL per seed; seeds 0-4 are the runs kept from the first design, from the existing ss0..ss4) [in our job queue: 3 memory-bandwidth slots, low priority, 40h limit]"
       twin: "twin/.venv/bin/python twin/parity/stats.py twin --out <dir> --dtype f64|f32 --seeds 16"
       compare: "twin/.venv/bin/python twin/parity/stats.py compare --twin <dir> --neuron <dir> --json <out>"
     result: "dec 12 2026, 16 seeds per side: float64 passes all 25 primary metrics (closest CL P, CI [-0.09, +0.35] vs delta 0.376); float32 fails CL A (CI [+0.037, +0.215] vs 0.178) and CL P (CI [+0.085, +0.505] vs 0.376), driving more stimulation than NEURON; its OFF and OL metrics pass. Closed-loop twin work runs in float64."
@@ -95,7 +95,7 @@ tiers:
     what: "the step (c) design on seeds 16-31: new steady states ss16..ss31 (runner.py steady-state --seed s), then OL and CL from each, step (c)'s patches pinned (sha256 b1b25983...)"
     tolerance: "pre-registered in twin/PARITY.md § Held-out set (dec 12 2026) before any run: a frozen mixed-precision twin is judged once on these seeds with step (c)'s test and deltas; nothing is tuned on them"
     command:
-      neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 40h bash twin/parity/neuron_c_queue.sh twin/runs/neuron-heldout 16 31 b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910"
+      neuron: "bash twin/parity/neuron_c_queue.sh twin/runs/neuron-heldout 16 31 b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910 [in our job queue: 3 memory-bandwidth slots, low priority, 40h limit]"
       twin: "twin/.venv/bin/python twin/parity/stats.py twin --out <dir> --dtype <mixed> --seeds 16 --seed-start 16"
       compare: "twin/.venv/bin/python twin/parity/stats.py compare --twin <dir> --neuron twin/runs/neuron-heldout/c --held-out-final <commit> --json <out>"
     result: "NEURON side complete dec 12 (cl-s19 segfaulted once, rerun alone, finished). Float64 second look dec 14 (--held-out-secondary, reported only): pass. Mixed-precision judgment dec 14 (--held-out-final a0da6ce, spec f32+lfp64): FAIL on OFF B (+9.3 % [+2.8, +15.7] vs 15 %), every OL/CL metric passes; float64 stays the only trusted mode"
@@ -107,7 +107,7 @@ tiers:
     what: "the step (c) design on seeds 32-47, step (c)'s patches pinned; queued dec 13 2026 to keep the CPU busy (standing rule) while the GPU runs the twin"
     tolerance: "none assigned: kept sealed and unopened (the maintainers, dec 15 2026) as the held-out test for the next twin change, pre-registered before use"
     command:
-      neuron: "scruff --bg --mem-bound=3 --priority low --time-limit 40h bash twin/parity/neuron_c_queue.sh twin/runs/neuron-reserve 32 47 b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910"
+      neuron: "bash twin/parity/neuron_c_queue.sh twin/runs/neuron-reserve 32 47 b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910 [in our job queue: 3 memory-bandwidth slots, low priority, 40h limit]"
     result: "complete dec 14 (~10:36 EST): 16 steady states, 32 runs, every rc=0. Spent dec 17 2026 on the double-single cable's one held-out judgment (pass, 25/25; PARITY.md § Double-single cable); the next twin change needs a new held-out set"
     status: spent
     pointers: ["extras/fleming2020/twin/runs/neuron-reserve/c/HELD-OUT", "extras/fleming2020/twin/PARITY.md § Double-single cable"]
@@ -116,9 +116,9 @@ tiers:
     what: "the GPU cable kernel's arithmetic in float32 pairs (about 48 bits), state float64 in memory; gates pre-registered dec 15 2026 before any code or run (PARITY.md § Double-single cable)"
     tolerance: "gate 1 speed >= 1.5x float64 at 256 copies; gate 2 step (b) on seed 0; gate 3 batch identity 1/12/256 copies, 50k steps; gate 4 Table 2 vs the stored float64 first pass, seeds 0-15, |mean diff| <= 1.5 seed sd on all 20 numbers; gate 5 step (c) once on the reserve set (seeds 32-47); gate 6 float64 on the same seeds, reported only"
     command:
-      gates_1_3: "scruff --bg --gpu --research bash twin/parity/ds_gate.sh"
-      gate_4: "scruff --bg --gpu --research bash twin/parity/ds_table2.sh; twin/.venv/bin/python twin/parity/ds_table2.py"
-      gates_5_6: "scruff --bg --gpu --research bash twin/parity/ds_heldout.sh (refuses unless twin code is 97dbaeb)"
+      gates_1_3: "bash twin/parity/ds_gate.sh [in our job queue: GPU, low priority]"
+      gate_4: "bash twin/parity/ds_table2.sh; twin/.venv/bin/python twin/parity/ds_table2.py [in our job queue: GPU, low priority]"
+      gates_5_6: "bash twin/parity/ds_heldout.sh (refuses unless twin code is 97dbaeb) [in our job queue: GPU, low priority]"
     result: "all pass. Gate 1: 1.78x / 5.99x (float64 outlier; 1.57x vs round 2's 709) / 1.76x at 96 / 256 / 1,024 copies. Gate 2: no divergence in 1.5 s, spike counts identical, max |dv| 3.47e-6 mV. Gate 3: bit for bit. Gate 4: 20/20 inside the bound (closest s3 P40 power -0.050 vs 0.087). Gate 5: 25/25 (closest OL B, CI end 0.76 of delta). Gate 6: float64 25/25 (closest OFF B 0.62)"
     status: done
     pointers: ["extras/fleming2020/twin/PARITY.md § Double-single cable", "extras/fleming2020/twin/runs/ds-gate/"]
@@ -142,7 +142,7 @@ tiers:
   - id: table2_twin
     name: "Table 2 of the self-tuning paper on the twin (planned, after (c) passes)"
     what: "scenarios 1-3, Table 2's controllers, seeds 0-15, 130 s, float32 if float32 passes (c) (float64 otherwise); scenario 2 low drive 0.218 nA (the ledger default); plus scenario 2 at 0.212 and 0.2195 nA, seeds 0-3. Plan agreed with the maintainers dec 11 2026"
-    command: "scruff --bg --gpu --priority low bash twin/studies/table2_queue.sh <paper-only selftuning checkout> f64 (float64: seeds 0-1, then 8-seed chunks 2-9 and 10-15, s2 low-drive seeds 0-3 in one chunk; sealed; float64 since dec 12, when float32 failed step (c): its partial f32 runs were set aside unscored in twin/runs/table2-f32-discarded-dec12); after (c): selftuning.py summary --unseal <verdict.json>; compare_table2.py --unseal <verdict.json>"
+    command: "bash twin/studies/table2_queue.sh <paper-only selftuning checkout> f64 (float64: seeds 0-1, then 8-seed chunks 2-9 and 10-15, s2 low-drive seeds 0-3 in one chunk; sealed; float64 since dec 12, when float32 failed step (c): its partial f32 runs were set aside unscored in twin/runs/table2-f32-discarded-dec12); after (c): selftuning.py summary --unseal <verdict.json>; compare_table2.py --unseal <verdict.json> [in our job queue: GPU, low priority]"
     sealed: "runs stored but not scored until step (c) has a verdict (the maintainers' rule, dec 11): f32 pass -> unseal and score; f32 fail and f64 pass -> discard, rerun in f64; (c) fail -> discard, fix, rerun. Enforced: SEALED file + --unseal check"
     scoring: "Table 2's: every 20 ms step of 130 s, relative signed MSE as % of the same seed's DBS-off run (scenario 3 against scenario 1's), pulse power at Z(t); mean, sd and range over seeds next to the paper's printed Table 2. NEURON's partial Table 2 logs (seed 0) over 0-52.6 s (s1, s3) and 0-70.4 s (s2)"
     result: "scored dec 14 2026 (float64, 16 seeds, unsealed with the step (c) float64 verdict): orderings match the paper in all three scenarios, MSE 1.3-10x the printed values, high-gain power ~40-50 % lower; NEURON's partial seed-0 logs score like the twin (twin/studies/README.md § Table 2 rerun results)"
@@ -151,7 +151,7 @@ tiers:
   - id: speed
     name: "throughput table"
     what: "wall time per 20 ms controller step and simulated ms per wall second (all copies together), with peak GPU memory, per copy count and precision; one 20 ms chunk to compile, then the median of timed chunks; DBS off, past the SynNoise window"
-    command: "twin/parity/speed_lane.sh <out> (GPU, scruff test lane with --gpu, one job at a time); twin/.venv/bin/python twin/parity/speed.py --cpu --copies 1 12 (JAX CPU backend)"
+    command: "twin/parity/speed_lane.sh <out> (GPU, our job queue's test lane, one job at a time); twin/.venv/bin/python twin/parity/speed.py --cpu --copies 1 12 (JAX CPU backend)"
     result:
       units: "sim ms/s summed over copies (wall s per 20 ms step, peak VRAM GB)"
       gpu_float64: {B1: "8.5 (2.36 s, 0.10)", B12: "66 (3.62 s, 0.12)", B64: "218 (5.88 s, 0.34)", B256: "406 (12.6 s, 0.97)",

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 nynxlabs LLC
 #
-# Gate for a faster float64 step, as one GPU job (it runs python itself; queue it, don't nest scruff):
-#   scruff --gpu -n fleming-speed-gate -- bash twin/parity/speed_gate.sh [OUT] [NEURON_NET_NPZ] [OLD_COMMIT]
+# Gate for a faster float64 step, as one GPU job (it runs python itself; queue it, don't nest the queue):
+#   bash twin/parity/speed_gate.sh [OUT] [NEURON_NET_NPZ] [OLD_COMMIT]   # (in our job queue: GPU)
 #   bash twin/parity/speed_gate.sh --smoke [OUT] ...   # CPU plumbing check: tiny runs, no GPU, no profile
 #
 # 1. step (b) on this tree: net.py --pallas against NEURON (pass: no divergence in the run and identical
@@ -31,7 +31,7 @@ PY=$HERE/twin/.venv/bin/python
 SHAPES=("32 1" "32 2" "64 1" "64 2" "64 4" "128 2" "128 4")
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-# scruff passes no custom environment: set it per command. Reserve the card up front (WSL2 slows badly
+# Our job queue passes no custom environment to jobs: set it per command. Reserve the card up front (WSL2 slows badly
 # when the pool grows on demand).
 GPUENV=(env XLA_PYTHON_CLIENT_PREALLOCATE=true XLA_PYTHON_CLIENT_MEM_FRACTION=0.95)
 NETARGS=(--pallas)

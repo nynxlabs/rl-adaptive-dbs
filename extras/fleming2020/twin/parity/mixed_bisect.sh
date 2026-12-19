@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 nynxlabs LLC
 #
-# Mixed-precision bisection, as one GPU job (it runs python itself; queue it, don't nest scruff):
-#   scruff --gpu -n fleming-mixed-bisect -- bash twin/parity/mixed_bisect.sh [OUT] [REF_F64] [NEURON_C]
+# Mixed-precision bisection, as one GPU job (it runs python itself; queue it, don't nest the queue):
+#   bash twin/parity/mixed_bisect.sh [OUT] [REF_F64] [NEURON_C]   # (in our job queue: GPU)
 #   bash twin/parity/mixed_bisect.sh --smoke [OUT] ...   # CPU plumbing check: tiny runs, no GPU
 #
 # For each precision spec in CONFIGS, in order (fleming_twin/precision.py; PARITY.md § Mixed precision):
@@ -58,7 +58,7 @@ if (( SMOKE )); then
   T_TWIN=900; T_CMP=600; T_SPEED=600
   export JAX_PLATFORMS=cpu
 fi
-# MIXED_CONFIGS="f32 f32+lfp64" (set with env inside the scruff command) runs a subset, in that order
+# MIXED_CONFIGS="f32 f32+lfp64" (set with env inside the queued command) runs a subset, in that order
 if [[ -n ${MIXED_CONFIGS:-} ]]; then read -r -a CONFIGS <<< "$MIXED_CONFIGS"; fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)

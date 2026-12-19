@@ -2,14 +2,15 @@
 # The twin's Table 2 rerun (twin/studies/README.md § Table 2 rerun plan), SEALED: it stores runs and
 # computes no scores. One GPU job, chunk after chunk; a finished chunk (its table.json) is skipped on a
 # rerun, so a stopped job loses at most the chunk it was in. Start detached (from extras/fleming2020):
-#   scruff --bg --gpu --priority low --time-limit 160h -n fleming-table2-twin \
+#   (in our job queue: GPU, low priority, 160h limit) \
 #     bash twin/studies/table2_queue.sh <selftuning checkout> [f64|f32]
 # Chunks (first seed:count): float32 ran 2-seed chunks. float64 is slow at small batches (PARITY.md
 # § Speed), so after its first 2-seed chunk it runs 8-seed chunks (the maintainers' pick, dec 12 2026).
-# Pauses: nothing reads the wall clock but the progress lines; `scruff timeout` stops while paused.
+# Pauses: nothing reads the wall clock but the progress lines; the job queue's `limit` stops while paused.
 set -u
-export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
+. twin/parity/limit.sh   # limit: our job queue's timeout, or coreutils timeout
 ROOT=${1:?selftuning checkout (paper-only)}
 DT=${2:-f64}
 RUNS=twin/runs/table2-$DT
@@ -21,7 +22,7 @@ fi
 chunk() {  # out, first-seed:count, extra args...
   local out=$1 s0=${2%:*} n=${2#*:}; shift 2
   local t0; t0=$(date +%s)
-  scruff timeout "$LIMIT" twin/.venv/bin/python -I twin/studies/selftuning.py run --sealed --root "$ROOT" --out "$out" \
+  limit "$LIMIT" twin/.venv/bin/python -I twin/studies/selftuning.py run --sealed --root "$ROOT" --out "$out" \
     --seed-start "$s0" --seeds "$n" --dtype "$DT" "$@" > "$out.seeds$s0.log" 2>&1
   local rc=$?
   echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) $out seeds $s0-$((s0 + n - 1))"

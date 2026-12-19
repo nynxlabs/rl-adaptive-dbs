@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Run the NEURON reference runs for parity steps (b) and (c), HEAVY_MEM_SLOTS at a time (scruff --mem-bound=N).
-#   scruff --mem-bound=2 --bg bash twin/parity/neuron_batch.sh <out-root> [b|c|bc]
+# Run the NEURON reference runs for parity steps (b) and (c), HEAVY_MEM_SLOTS at a time (the job queue's memory-bandwidth slots).
+#   bash twin/parity/neuron_batch.sh <out-root> [b|c|bc]   # (in our job queue: 2 memory-bandwidth slots)
 # Each run has its own timeout; a run whose npz already exists is skipped, so a rerun resumes.
 set -u
 cd "$(dirname "$0")/../.."   # extras/fleming2020
 OUT=${1:?out root}; WHAT=${2:-bc}; PAR=${HEAVY_MEM_SLOTS:-1}
-SS=${FLEMING_SS_ROOT:-$HOME/research/rl-adaptive-dbs/runs/fleming2020/opri2025-dlep}
+SS=${FLEMING_SS_ROOT:-$PWD/../../runs/fleming2020/opri2025-dlep}
 PY=.venv/bin/python
 jobs=()
 if [[ $WHAT == *b* ]]; then

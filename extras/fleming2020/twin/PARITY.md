@@ -258,8 +258,8 @@ The script's own beta ARV agrees with our emulation to 0.17 %.
 
 #### Twin-only checks (before the NEURON runs; dec 10 design)
 
-The NEURON (c) runs take ~2 h each here (0.45-0.5 simulated ms/s), longer than scruff's 60-min
-test-lane cap, so they wait on a plan for slicing them. Meanwhile, the same pre-registered test with
+The NEURON (c) runs take ~2 h each here (0.45-0.5 simulated ms/s), longer than our job queue's
+60-min test-lane cap, so they wait on a plan for slicing them. Meanwhile, the same pre-registered test with
 the float64 twin standing in for NEURON (`parity/stats.py compare-twin`; 16 seeds each side, Welch
 90 % CI against the same deltas):
 
@@ -280,8 +280,8 @@ against NEURON is decided by the NEURON runs, by the same rules.
 One machine: RTX 3070 (8 GB, shared with the Windows desktop), Ryzen 9 5900XT (16 cores),
 WSL2. `parity/speed.py`: each configuration in its own process, one 20 ms chunk (2000 steps) to
 compile, then the median of timed chunks; DBS off, past the SynNoise window. "sim ms/s" is
-simulated milliseconds per wall second summed over all copies. GPU runs went through scruff's
-test lane with `--gpu`, one at a time.
+simulated milliseconds per wall second summed over all copies. GPU runs went through our job queue's
+test lane on the GPU, one at a time.
 
 | Copies | float64: wall per 20 ms | float64: sim ms/s | float64: peak VRAM | float32: wall per 20 ms | float32: sim ms/s | float32: peak VRAM |
 |---|---|---|---|---|---|---|
@@ -296,7 +296,7 @@ test lane with `--gpu`, one at a time.
 | 2,560 (float32 max) | | | | 29.5 s | 1,735 | 5.2 GB |
 
 Rows from 1,024 up ran with `XLA_PYTHON_CLIENT_PREALLOCATE=true`, which `speed.py` now sets.
-With the pool growing on demand (scruff's `--gpu` default), steps got 25-50x slower once the pool
+With the pool growing on demand (our job queue's GPU default), steps got 25-50x slower once the pool
 passed ~4 GB under WSL2 (float64 1,024 copies: 353 s per 20 ms; float32 2,048: 715 s): run big
 batches with preallocation. The next sizes up (float64 1,536, float32 3,072) run out of memory on
 a ~4 GB single allocation; smaller chunks would fit more copies, but throughput is flat from ~256
@@ -384,7 +384,7 @@ shape (32/1 32/2 64/1 64/2 64/4 128/2 128/4 lanes/warps; round 1 measured 605 si
 (1, 12 and 256 copies, the Pallas kernel) and times float32. The kernel's default block shape follows
 its sweep in a later commit. From `extras/fleming2020`:
 
-    scruff --gpu -n fleming-speed-gate-2 -- bash twin/parity/speed_gate.sh twin/runs/speed-push/gate-2
+    bash twin/parity/speed_gate.sh twin/runs/speed-push/gate-2
 
 **GPU gate: pass** (`runs/speed-push/gate-2/summary.txt`, dec 14).
 - Step (b) on seed 0: no divergence from NEURON in 1.5 s, identical spike counts, max |dv| 3.47e-6 mV,
@@ -465,7 +465,7 @@ NEURON on seeds 0-15 (reported only), and times one 20 ms chunk at 256 copies. T
 under this code, whose distance from `twin-c2/f64` is the spread between two float64 samples. From
 `extras/fleming2020`:
 
-    scruff --gpu -n fleming-mixed-bisect -- bash twin/parity/mixed_bisect.sh
+    bash twin/parity/mixed_bisect.sh
 
 **A caution for reading it.** Pure float32 already passes the pre-registered test against the float64
 twin on seeds 0-15 (CL A +0.067 [-0.007, +0.140] vs delta 0.187, CL P +0.165 [-0.014, +0.345] vs 0.408;
@@ -662,7 +662,7 @@ the runner (`parity/resume_check.py`): four lineages of the same short run, comp
   SIGTERM, and the size and time per save at the gap tests' 248 copies), queued behind the 16-seed gap
   sweep.
 
-`scruff timeout` sends SIGTERM and SIGKILL 30 s later, so a stop that saves needs the current call
+Our job queue's timeout sends SIGTERM and SIGKILL 30 s later, so a stop that saves needs the current call
 (about 4.7 s at 248 copies in f64+cableds) plus the save inside 30 s; the GPU job measures the save.
 
 ## Biswas & An 2024 on the twin (dec 18 2026)

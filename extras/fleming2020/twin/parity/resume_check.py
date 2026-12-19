@@ -14,7 +14,7 @@ Four lineages, each with its own ``--out`` under DIR:
 - **straight**: start to end, saving a checkpoint every ``--every-steps`` controller calls;
 - **killed**: SIGKILLed (its whole process group) ``--kill-delay-s`` after its ``--kill-after-saves``-th
   checkpoint, so it dies part way between checkpoints, then run again: the new process must resume;
-- **signalled**: sent ``--stop-signal`` (SIGUSR1; SIGTERM is what ``scruff stop`` and systemd send)
+- **signalled**: sent ``--stop-signal`` (SIGUSR1; SIGTERM is what our job queue's stop and systemd send)
   ``--kill-delay-s`` after its first checkpoint: it must checkpoint after the current call and exit 75
   (``fleming_twin.checkpoint.StopRequest``), then run again and resume.
 

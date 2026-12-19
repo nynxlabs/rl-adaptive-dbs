@@ -2,7 +2,7 @@
 # Copyright (c) 2026 nynxlabs LLC
 """Fast checks of the twin's machinery (the parity against NEURON lives in parity/ and PARITY.md).
 
-    cd extras/fleming2020/twin && scruff --test .venv/bin/python -m pytest -q tests
+    cd extras/fleming2020/twin && .venv/bin/python -m pytest -q tests
 
 Needs the fetched upstream (connection files) one level up, in ../.upstream.
 """

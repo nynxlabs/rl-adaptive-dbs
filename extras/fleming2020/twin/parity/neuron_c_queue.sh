@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Step (c) NEURON runs (PARITY.md, as amended dec 11): seed s continues from its own steady state
-# ss(s), OL and CL, s = FIRST..LAST, as ONE job in scruff's normal queue, SCRUFF_MEM_SLOTS at a time.
+# ss(s), OL and CL, s = FIRST..LAST, as ONE job in our job queue's normal lane, SCRUFF_MEM_SLOTS (the queue's memory-bandwidth slots) at a time.
 # ss0..ss4 are the existing ones under FLEMING_SS_ROOT; ss5 and up are made here first, by the same
 # runner with seed s, under <out-root>/ss/. Start detached (from extras/fleming2020):
-#   scruff --bg --mem-bound=3 --priority low --time-limit 40h -n fleming-c-neuron \
+#   (in our job queue: 3 memory-bandwidth slots, low priority, 40h limit) \
 #     bash twin/parity/neuron_c_queue.sh <out-root> 5 15
 #
-# Pauses: scruff freezes the job's cgroup for dev work. Nothing here reads the wall clock (the runner
-# gets no timeout; the DBS script runs in-process via twin/neuron_net.py), and `scruff timeout` (per
+# Pauses: the job queue freezes the job's cgroup for other work. Nothing here reads the wall clock (the runner
+# gets no timeout; the DBS script runs in-process via twin/neuron_net.py), and `limit` (per
 # steady state and per run) stops its clock while paused, so a paused job carries on where it was.
 # Patches: steady states need .upstream current except for the DBS scripts (runner.py checks it).
 # Stops: steady_state.json (the runner's stamp) and dbs.npz are written last, so they exist only for
@@ -17,14 +17,15 @@
 #   ... bash twin/parity/neuron_c_queue.sh twin/runs/neuron-heldout 16 31 \
 #     b1b25983ad70cd63f736235ab0de1b9eeb7b46d91ce4263be7d236c9b91f8910
 set -u
-export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
+. twin/parity/limit.sh   # limit: our job queue's timeout, or coreutils timeout
 OUT=$(realpath -m "${1:?out root}")
 FIRST=${2:-0}
 LAST=${3:-15}
-PIN=${4:-}   # optional: the sha256 the patch set must have (scruff passes no custom env to jobs)
+PIN=${4:-}   # optional: the sha256 the patch set must have (the job queue passes no custom env to jobs)
 WIDTH=${SCRUFF_MEM_SLOTS:-${HEAVY_MEM_SLOTS:-1}}
-OLD_SS=${FLEMING_SS_ROOT:-$HOME/research/rl-adaptive-dbs/runs/fleming2020/opri2025-dlep}
+OLD_SS=${FLEMING_SS_ROOT:-$PWD/../../runs/fleming2020/opri2025-dlep}
 DRY=${FLEMING_C_DRY:-0}
 ss_dir() {  # seed -> its steady-state folder
   if (( $1 < 5 )); then echo "$OLD_SS/steady-state-ss$1"; else echo "$OUT/ss/steady-state-ss$1"; fi
@@ -36,7 +37,7 @@ make_ss() {  # seed
   if [[ $DRY == 1 ]]; then echo "steady state ss$s -> $dir"; return 0; fi
   mkdir -p "$dir"
   local t0; t0=$(date +%s)
-  scruff timeout 3h .venv/bin/python -I runner.py steady-state --out "$dir" --seed "$s" > "$dir.log" 2>&1
+  limit 3h .venv/bin/python -I runner.py steady-state --out "$dir" --seed "$s" > "$dir.log" 2>&1
   local rc=$?
   echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) ss$s"
 }
@@ -48,7 +49,7 @@ one() {  # seed, kind, controller
   [[ $(cat .upstream/.applied-patches.json) == "$APPLIED0" ]] || { echo "refusing $name: .upstream's patches changed since the job started"; return 1; }
   rm -rf "$out"; mkdir -p "$out"
   local t0; t0=$(date +%s)
-  scruff timeout 4h .venv/bin/python -I twin/neuron_net.py dbs --out "$out" --seed "$s" --ss "$(ss_dir "$s")/steady_state.bin" \
+  limit 4h .venv/bin/python -I twin/neuron_net.py dbs --out "$out" --seed "$s" --ss "$(ss_dir "$s")/steady_state.bin" \
     --controller "$ctl" --runtime-ms 3520 > "$out/log.txt" 2>&1
   local rc=$?
   echo "$(date -Is) rc=$rc $(( $(date +%s) - t0 ))s (wall, paused time included) $name"

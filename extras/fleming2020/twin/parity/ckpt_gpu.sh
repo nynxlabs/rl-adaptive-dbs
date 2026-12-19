@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The checkpoints' GPU proof (PARITY.md § Checkpoints), one GPU job, from extras/fleming2020:
-#   scruff --bg --gpu --research --priority low --time-limit 3h -n fleming-ckpt-gpu \
+#   (in our job queue: GPU, low priority, 3h limit) \
 #     bash twin/parity/ckpt_gpu.sh <paper-only selftuning checkout> <out dir>
 # 1. the checkpoint tests on the GPU (the closed-loop one runs only there);
-# 2. the kill-and-resume check in f64+cableds, the stop sent as SIGTERM (what `scruff stop` sends);
+# 2. the kill-and-resume check in f64+cableds, the stop sent as SIGTERM (what our job queue's stop sends);
 # 3. size and time per save at a real batch: the gap tests' 248 copies (seeds 0-3), 1 s, a save every
 #    20 calls (the journal keeps each save's bytes and seconds after the chunk deletes its checkpoints).
 set -u
-export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
 ROOT=${1:?selftuning checkout (paper-only)}
 OUT=${2:?out dir}
