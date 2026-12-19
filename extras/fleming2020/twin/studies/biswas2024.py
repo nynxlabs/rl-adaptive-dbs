@@ -196,13 +196,14 @@ def twin_measures(root, out, allow_code=False):
         with np.load(path) as z:
             labels = [parse_label(x) for x in z["labels"]]
             hi = z["high_nA"] if "high_nA" in z.files else np.full(len(labels), HIGH_NA)
+            arr = {k: z[k] for k in REC}  # each npz read decompresses the whole array: once per chunk
             for i, (c, s, v) in enumerate(labels):
                 if (v, s, c) in res:
                     raise SystemExit("%s/%d@%s is in two chunks" % (c, s, v))
                 if drive.setdefault((v, s), float(hi[i])) != float(hi[i]):
                     raise SystemExit("variant %s has two drive levels" % v)
-                res[(v, s, c)] = result_of(bz, fs, c, s, z["x1_in"][i], z["mu"][i], z["amp"][i], z["beta_end"][i],
-                                           float(hi[i]))
+                res[(v, s, c)] = result_of(bz, fs, c, s, arr["x1_in"][i], arr["mu"][i], arr["amp"][i],
+                                           arr["beta_end"][i], float(hi[i]))
     out_m = {}
     for v, s in sorted({(v, s) for v, s, _ in res}):
         group = {c: r for (vv, ss, c), r in res.items() if vv == v and ss == s}
@@ -309,9 +310,12 @@ def run(a):
     out = os.path.join(a.out, "seeds%d-%d" % (seeds[0], seeds[-1]))
     if os.path.exists(os.path.join(out, "table.json")):
         with open(os.path.join(out, "table.json")) as fh:
-            done = json.load(fh).get("dtype")
-        if done != a.dtype:
-            raise SystemExit("%s is done in %s, not %s: use another --out" % (out, done, a.dtype))
+            done = json.load(fh)
+        want = dict(dtype=a.dtype, duration_s=a.duration_s,
+                    variants=[dict(name=nm, set=sets, controllers=cs) for nm, sets, cs in variants_of(a)])
+        other = [k for k, v in want.items() if done.get(k) != v]
+        if other:
+            raise SystemExit("%s is done with another %s: use another --out" % (out, " and ".join(other)))
         print("done already: %s" % out)
         return
     if low_disk(a):

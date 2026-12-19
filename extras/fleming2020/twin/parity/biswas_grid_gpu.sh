@@ -21,6 +21,10 @@ case "$OUT" in /*) ;; *) echo "out dir must be absolute"; exit 2 ;; esac
 if ! python3 -c "import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if v.get('judgment') and v.get('overall')=='pass' else 1)" "$VERDICT"; then
   echo "refusing: $VERDICT is not a passed parity judgment"; exit 2
 fi
+JUDGED=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['twin_commit'])" "$VERDICT")
+if ! git diff --quiet "$JUDGED" HEAD -- twin/fleming_twin; then
+  echo "refusing: the twin model (twin/fleming_twin) changed since the judged commit $JUDGED"; exit 2
+fi
 if [ -n "$(git status --porcelain --untracked-files=no -- twin)" ] || \
    [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=all -- adapters controllers)" ]; then
   echo "uncommitted twin code or adapters/controllers; commit first"; exit 2
