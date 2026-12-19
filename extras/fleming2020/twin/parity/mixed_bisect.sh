@@ -28,7 +28,7 @@ if [[ ${1:-} == --smoke ]]; then SMOKE=1; shift; fi
 cd "$(dirname "$0")/../.." || exit 1   # extras/fleming2020
 HERE=$PWD
 OUT=${1:-twin/runs/mixed}
-RUNS=/home/nynxbox/research/rl-adaptive-dbs/.worktrees/fleming-jax/extras/fleming2020/twin/runs
+RUNS=$PWD/twin/runs
 REF=${2:-$RUNS/twin-c2/f64}
 NEURON=${3:-$RUNS/neuron/c}
 PY=$HERE/twin/.venv/bin/python

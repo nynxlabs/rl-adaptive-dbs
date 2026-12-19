@@ -7,7 +7,7 @@ set -u
 export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
 ROOT=${1:?selftuning checkout (paper-only)}
-JAX=${FLEMING_JAX:-/home/nynxbox/research/rl-adaptive-dbs/.worktrees/fleming-jax/extras/fleming2020/twin}
+JAX=${FLEMING_JAX:-$PWD/twin}
 OUT=twin/runs/ds-gate/table2
 mkdir -p "$OUT"
 git rev-parse HEAD > "$OUT.commit.txt"

@@ -9,7 +9,7 @@ export PATH="$HOME/.local/bin:$HOME/scruff/bin:$PATH"
 cd "$(dirname "$0")/../.."   # extras/fleming2020
 FROZEN=97dbaeb
 D=twin/runs/ds-gate/heldout
-NEU=${FLEMING_RESERVE:-/home/nynxbox/research/rl-adaptive-dbs/.worktrees/fleming-jax/extras/fleming2020/twin/runs/neuron-reserve/c}
+NEU=${FLEMING_RESERVE:-$PWD/twin/runs/neuron-reserve/c}
 if ! git diff --quiet "$FROZEN" HEAD -- twin/fleming_twin twin/parity/stats.py; then echo "twin code differs from $FROZEN: refusing"; exit 2; fi
 mkdir -p "$D/f64+cableds" "$D/f64"
 echo "$(date -Is) gate 5: f64+cableds at $FROZEN, seeds 32-47, against $NEU"

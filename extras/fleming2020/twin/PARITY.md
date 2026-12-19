@@ -306,7 +306,7 @@ copies, so more copies buy breadth, not speed.
 rate is 1/64 of its FP32 rate; the gap is smaller than that because much of a step is memory
 traffic and gathers, not arithmetic. float32's accuracy: see (a), (b) and (c) above.
 
-**JAX on the CPU** (`speed.py --cpu`, XLA step, no GPU kernel, nynxbox CPU under its usual load,
+**JAX on the CPU** (`speed.py --cpu`, XLA step, no GPU kernel, our workstation CPU under its usual load,
 load average ~15): float64 17.9 sim ms/s for one copy, 12.9 for 12; float32 26.0 and 20.2. One
 copy on the CPU is faster than one on the GPU (8.5); batching on the CPU doesn't help. JAX has
 CPU wheels for Apple Silicon, so the twin should run there too, untested.
@@ -314,7 +314,7 @@ CPU wheels for Apple Silicon, so the twin should run there too, untested.
 **NEURON, same machine.** One run of our step (b) harness (seed 0, recording probes and spikes),
 under the same load: 100 ms in 164 s, 300 ms in 606 s, about 0.45-0.5 sim ms/s (setup included;
 the step (c) DBS runs agree: 53 min didn't reach 3.52 s). The live 12-run Table 2 job does about
-6.5 sim ms/s machine-wide (nynx's figure, not measured here). Per run, the GPU twin at 256
+6.5 sim ms/s machine-wide (an estimate from outside this study, not measured here). Per run, the GPU twin at 256
 float32 copies (7.1 sim ms/s per copy) is ~15x one NEURON run; in total throughput it's ~280x the
 12-wide NEURON job. These NEURON figures were taken on a loaded machine; a quiet run would be
 faster.

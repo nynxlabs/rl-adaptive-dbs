@@ -25,7 +25,7 @@ if [[ ${1:-} == --smoke ]]; then SMOKE=1; shift; fi
 cd "$(dirname "$0")/../.." || exit 1   # extras/fleming2020
 HERE=$PWD
 OUT=${1:-twin/runs/speed-push/gate-$(date +%m%d-%H%M)}
-NET=${2:-/home/nynxbox/research/rl-adaptive-dbs/.worktrees/fleming-jax/extras/fleming2020/twin/runs/neuron/b/base/net.npz}
+NET=${2:-$PWD/twin/runs/neuron/b/base/net.npz}
 OLD=${3:-3f643e2}
 PY=$HERE/twin/.venv/bin/python
 SHAPES=("32 1" "32 2" "64 1" "64 2" "64 4" "128 2" "128 4")

@@ -29,7 +29,7 @@ if [[ ${1:-} == --smoke ]]; then SMOKE=1; shift; fi
 cd "$(dirname "$0")/../.." || exit 1   # extras/fleming2020
 HERE=$PWD
 OUT=${1:-twin/runs/ds-gate/gate-$(date +%m%d-%H%M)}
-NB=${2:-/home/nynxbox/research/rl-adaptive-dbs/.worktrees/fleming-jax/extras/fleming2020/twin/runs/neuron/b}
+NB=${2:-$PWD/twin/runs/neuron/b}
 PY=$HERE/twin/.venv/bin/python
 SPEC=f64+cableds
 mkdir -p "$OUT"

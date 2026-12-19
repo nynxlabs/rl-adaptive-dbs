@@ -160,6 +160,6 @@ tiers:
                     B1024: "1,705 (12.0 s, 2.1)", B2048: "1,735 (23.6 s, 4.2)", B2560_max: "1,735 (29.5 s, 5.2)", B3072: "out of memory"}
       preallocation: "rows from 1,024 copies up need XLA_PYTHON_CLIENT_PREALLOCATE=true; a pool growing on demand under WSL2 made steps 25-50x slower past ~4 GB"
       cpu_jax_backend: {float64: {B1: "17.9", B12: "12.9"}, float32: {B1: "26.0", B12: "20.2"}, note: "x86 CPU under load average ~15; Apple Silicon untested"}
-      neuron_same_machine: {one_run: "0.45-0.5 sim ms/s (step (b) harness, load average ~11)", table2_12_wide: "about 6.5 sim ms/s machine-wide (nynx's figure, not measured here)"}
+      neuron_same_machine: {one_run: "0.45-0.5 sim ms/s (step (b) harness, load average ~11)", table2_12_wide: "about 6.5 sim ms/s machine-wide (an estimate from outside this study, not measured here)"}
     status: done
     pointers: ["extras/fleming2020/twin/PARITY.md § Speed"]
