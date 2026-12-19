@@ -1,0 +1,257 @@
+[
+ {
+  "name": "first-pass",
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2250-T5",
+  "set": {
+   "high_nA": 0.225
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2250-T7.5",
+  "set": {
+   "high_nA": 0.225,
+   "tau_m_s": 7.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2250-T10",
+  "set": {
+   "high_nA": 0.225,
+   "tau_m_s": 10.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2250-T15",
+  "set": {
+   "high_nA": 0.225,
+   "tau_m_s": 15.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2275-T5",
+  "set": {
+   "high_nA": 0.2275
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2275-T7.5",
+  "set": {
+   "high_nA": 0.2275,
+   "tau_m_s": 7.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2275-T10",
+  "set": {
+   "high_nA": 0.2275,
+   "tau_m_s": 10.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2275-T15",
+  "set": {
+   "high_nA": 0.2275,
+   "tau_m_s": 15.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T5",
+  "set": {
+   "high_nA": 0.23
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T7.5",
+  "set": {
+   "high_nA": 0.23,
+   "tau_m_s": 7.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T10",
+  "set": {
+   "high_nA": 0.23,
+   "tau_m_s": 10.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T15",
+  "set": {
+   "high_nA": 0.23,
+   "tau_m_s": 15.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2325-T5",
+  "set": {
+   "high_nA": 0.2325
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2325-T7.5",
+  "set": {
+   "high_nA": 0.2325,
+   "tau_m_s": 7.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2325-T10",
+  "set": {
+   "high_nA": 0.2325,
+   "tau_m_s": 10.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2325-T15",
+  "set": {
+   "high_nA": 0.2325,
+   "tau_m_s": 15.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2350-T5",
+  "set": {
+   "high_nA": 0.235
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2350-T7.5",
+  "set": {
+   "high_nA": 0.235,
+   "tau_m_s": 7.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2350-T10",
+  "set": {
+   "high_nA": 0.235,
+   "tau_m_s": 10.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2350-T15",
+  "set": {
+   "high_nA": 0.235,
+   "tau_m_s": 15.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ }
+]

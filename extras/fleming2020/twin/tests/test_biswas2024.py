@@ -57,3 +57,44 @@ def test_copies_score_as_the_plant_runner():
     assert m["onoff_lif"]["power_pct_pulse"] == pytest.approx(25.0)
     assert m["onoff_lif"]["beta_mean_uV"] == pytest.approx(0.05)
     assert m["off"]["mse_pct_rectified"] == pytest.approx(100.0)
+
+
+def test_references_come_from_the_same_drive():
+    res = {(v, 0, c): (v, c) for v, cs in (("first-pass", ("off", "open_loop", "onoff_lif")),
+                                            ("D0.2300-T5", ("off", "open_loop", "onoff_lif")),
+                                            ("D0.2300-T10", ("onoff_lif",)), ("B1-tau-0.1s", ("onoff_lif",)))
+           for c in cs}
+    drive = {("first-pass", 0): 0.245, ("D0.2300-T5", 0): 0.23, ("D0.2300-T10", 0): 0.23, ("B1-tau-0.1s", 0): 0.245}
+    assert bw.reference(res, drive, "D0.2300-T10", 0, "off") == ("D0.2300-T5", "off")
+    assert bw.reference(res, drive, "B1-tau-0.1s", 0, "open_loop") == ("first-pass", "open_loop")
+    drive[("D0.2300-T10", 0)] = 0.2275
+    with pytest.raises(SystemExit):
+        bw.reference(res, drive, "D0.2300-T10", 0, "off")
+
+
+def test_grid_files_and_hit_rule():
+    import argparse
+    studies = os.path.join(os.path.dirname(HERE), "studies")
+    for name, cells in (("biswas2024_grid.json", 20), ("biswas2024_grid_spot.json", 4)):
+        a = argparse.Namespace(variants=os.path.join(studies, name), controllers=list(bw.LABELS))
+        plan = bw.variants_of(a)
+        assert len(plan) == cells + 1
+        drives = {}
+        for _, sets, cs in plan:
+            if "off" in cs:
+                drives[sets.get("high_nA", bw.HIGH_NA)] = drives.get(sets.get("high_nA", bw.HIGH_NA), 0) + 1
+        assert set(drives.values()) == {1}  # one DBS-off / open-loop set per drive level
+        assert all(sets.get("high_nA", bw.HIGH_NA) in drives for _, sets, _ in plan)
+    ms = [{"onoff_lif": {"power_pct_pulse": x}} for x in (80.0, 84.0, 88.0)]  # mean 84, sd 4
+    r = bw.grid_cell(ms, "power_pct_pulse", "onoff_lif")
+    assert (r["printed"], r["hit"], r["near"]) == (81.0, True, True)
+    r = bw.grid_cell([{"dual_lif": {"power_pct_pulse": x}} for x in (30.0, 34.0, 38.0)], "power_pct_pulse", "dual_lif")
+    assert (r["hit"], r["near"]) == (False, False)  # 44 is 2.5 sd from 34
+
+
+def test_low_disk_guard(tmp_path):
+    import argparse
+    out = str(tmp_path / "not" / "yet")
+    assert bw.free_gb(out) > 0
+    assert not bw.low_disk(argparse.Namespace(out=out, min_free_gb=0.0))
+    assert bw.low_disk(argparse.Namespace(out=out, min_free_gb=1e9))

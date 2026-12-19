@@ -1,0 +1,61 @@
+[
+ {
+  "name": "first-pass",
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T5",
+  "set": {
+   "high_nA": 0.23
+  },
+  "controllers": [
+   "off",
+   "open_loop",
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T7.5",
+  "set": {
+   "high_nA": 0.23,
+   "tau_m_s": 7.5
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T10",
+  "set": {
+   "high_nA": 0.23,
+   "tau_m_s": 10.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ },
+ {
+  "name": "D0.2300-T15",
+  "set": {
+   "high_nA": 0.23,
+   "tau_m_s": 15.0
+  },
+  "controllers": [
+   "onoff_lif",
+   "dual_lif",
+   "dual_lif_reset"
+  ]
+ }
+]

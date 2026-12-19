@@ -9,6 +9,7 @@
     twin/.venv/bin/python -I twin/studies/biswas2024.py compare --root R --out DIR --neuron RUNS
         --neuron-seeds 0-4 [--held-out-final COMMIT] [--json F]
     twin/.venv/bin/python -I twin/studies/biswas2024.py gaps --root R --out DIR [--json F]
+    twin/.venv/bin/python -I twin/studies/biswas2024.py grid --root R --out DIR [--repeat-of DIR] [--json F]
     twin/.venv/bin/python -I twin/studies/biswas2024.py replay --root R --neuron RUNS --neuron-seeds 0-4
 
 The design and the parity test are pre-registered in PARITY.md § Biswas & An 2024 on the twin; the gap
@@ -39,6 +40,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -186,9 +188,10 @@ def root_modules(root, allow_code=False):
 
 def twin_measures(root, out, allow_code=False):
     """{(variant, seed): {controller: measures}} over every chunk in ``out``. A variant without its own
-    DBS-off or open-loop copies is normalised by the first pass's (same seed)."""
+    DBS-off or open-loop copies is scored with those of the same seed at the same drive: the first
+    pass's at its drive, else the one variant at that drive that ran them."""
     bz, fs = root_modules(root, allow_code)
-    res = {}
+    res, drive = {}, {}
     for path in sorted(glob.glob(os.path.join(out, "seeds*", "table.npz"))):
         with np.load(path) as z:
             labels = [parse_label(x) for x in z["labels"]]
@@ -196,6 +199,8 @@ def twin_measures(root, out, allow_code=False):
             for i, (c, s, v) in enumerate(labels):
                 if (v, s, c) in res:
                     raise SystemExit("%s/%d@%s is in two chunks" % (c, s, v))
+                if drive.setdefault((v, s), float(hi[i])) != float(hi[i]):
+                    raise SystemExit("variant %s has two drive levels" % v)
                 res[(v, s, c)] = result_of(bz, fs, c, s, z["x1_in"][i], z["mu"][i], z["amp"][i], z["beta_end"][i],
                                            float(hi[i]))
     out_m = {}
@@ -203,9 +208,20 @@ def twin_measures(root, out, allow_code=False):
         group = {c: r for (vv, ss, c), r in res.items() if vv == v and ss == s}
         for ref in ("off", "open_loop"):
             if ref not in group:
-                group[ref] = res.get((FIRST_PASS, s, ref))
+                group[ref] = reference(res, drive, v, s, ref)
         out_m[(v, s)] = bz.measures(group)
     return out_m
+
+
+def reference(res, drive, v, s, ref):
+    """The DBS-off or open-loop copy that scores variant ``v`` on seed ``s``: same seed, same drive."""
+    have = sorted(vv for vv, ss, c in res if ss == s and c == ref and drive[(vv, ss)] == drive[(v, s)])
+    if FIRST_PASS in have:
+        return res[(FIRST_PASS, s, ref)]
+    if len(have) != 1:
+        raise SystemExit("%s/%d@%s: %s copies at %.4g nA to score it with: %s" % (
+            ref, s, v, "no" if not have else "several", drive[(v, s)], have))
+    return res[(have[0], s, ref)]
 
 
 def neuron_measures(root, runs, seeds, labels=LABELS, allow_code=False):
@@ -261,6 +277,18 @@ def run_key(a, labels, plan, jax):
 REC = ("x1_in", "mu", "amp", "beta_end")
 
 
+def free_gb(path):
+    """Free disk (GB) on the filesystem that holds ``path`` (or its nearest existing parent)."""
+    path = os.path.abspath(path)
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    return shutil.disk_usage(path).free / 1e9
+
+
+def low_disk(a):
+    return a.min_free_gb > 0 and free_gb(a.out) < a.min_free_gb
+
+
 def save_run(folder, tw, loop, ctrls, rec, mus, k, wall, resumed):
     from fleming_twin import checkpoint as ckpt
     s = dict(k=k, wall_s=wall, resumed=resumed, twin=ckpt.save_twin(tw, folder), loop=ckpt.save_loop(loop, folder),
@@ -286,6 +314,9 @@ def run(a):
             raise SystemExit("%s is done in %s, not %s: use another --out" % (out, done, a.dtype))
         print("done already: %s" % out)
         return
+    if low_disk(a):
+        raise SystemExit("refusing to start: %.1f GB free under %s, below --min-free-gb %g" % (
+            free_gb(a.out), a.out, a.min_free_gb))
     plan = variants_of(a)
     labels, vsets = [], []
     for name, sets, ctrls in plan:
@@ -308,7 +339,7 @@ def run(a):
                   file=sys.stderr, flush=True)
     if pck is not None:
         store = pck.for_run(default_root=os.path.join(a.out, "checkpoints"), every_s=a.checkpoint_every_s,
-                            every_steps=a.checkpoint_every_steps, keep=2, fresh=a.fresh)
+                            every_steps=a.checkpoint_every_steps, keep=a.checkpoint_keep, fresh=a.fresh)
         lane_name = "biswas.%s.%s" % (os.path.basename(os.path.normpath(a.out)), os.path.basename(out))
         lane = store.lane("".join(ch if ch.isalnum() or ch in "._+=-" else "_" for ch in lane_name),
                           key=run_key(a, labels, plan, jax))
@@ -354,6 +385,7 @@ def run(a):
         print("resumed after call %d of %d from checkpoint %s (%.0f s wall before)" % (ck.step, n, ck.id, wall0), flush=True)
     if lane is not None:
         stop = ckpt.StopRequest().install()
+    low = False
     for k in range(k0, n):
         t = k * PERIOD_S
         rec["x1_in"][:, k] = obs["beta"]
@@ -367,20 +399,25 @@ def run(a):
         rec["mu"][:, k], rec["amp"][:, k], rec["beta_end"][:, k] = mus, amp, obs["beta"]
         if k % 250 == 0:
             print("t = %.0f s, %.0f s wall" % (t, time.time() - t0 + wall0), flush=True)
-        if lane is not None and k < n - 1 and (stop.requested or lane.due(k)):
+        if k % 25 == 0 and low_disk(a):
+            low = True
+            if lane is None:
+                raise SystemExit("stopping after call %d: under %g GB free, and no checkpoints" % (k, a.min_free_gb))
+        if lane is not None and k < n - 1 and (stop.requested or low or lane.due(k)):
             t1 = time.time()
             try:
                 with lane.save(k) as folder:
                     save_run(folder, tw, loop, ctrls, rec, mus, k, time.time() - t0 + wall0, resumed)
             except Exception as e:  # a periodic save that fails costs a checkpoint, not the run
-                if stop.requested:
+                if stop.requested or low:
                     raise
                 print("checkpoint after call %d failed (%s: %s); going on" % (k, type(e).__name__, e), flush=True)
                 continue
             print("checkpoint after call %d: %.1f s" % (k, time.time() - t1), flush=True)
-            if stop.requested:
+            if stop.requested or low:
                 lane.close()
-                print("stopped on request (signal %s) after call %d; the same command resumes" % (stop.signum, k), flush=True)
+                why = ("signal %s" % stop.signum) if stop.requested else ("under %g GB free disk" % a.min_free_gb)
+                print("stopped (%s) after call %d; the same command resumes" % (why, k), flush=True)
                 sys.exit(ckpt.EXIT_CHECKPOINTED)
     wall = time.time() - t0 + wall0
     os.makedirs(out, exist_ok=True)
@@ -656,6 +693,108 @@ def gaps(a):
             json.dump(report, fh, indent=1)
 
 
+# ---------------------------------------------------------------- the drive x ramp map
+
+# studies/README.md § Biswas & An 2024: drive x ramp sensitivity map. The four headline numbers, then
+# the ones reported beside them; signed MSE and dual reset are scored against the printed MSE and dual.
+GRID_HEADLINE = (("power_pct_pulse", "onoff_lif"), ("power_pct_pulse", "dual_lif"),
+                 ("mse_pct_rectified", "onoff_lif"), ("mse_pct_rectified", "dual_lif"))
+GRID_OTHER = (("se_printed_uW_pulse", "open_loop"), ("se_printed_uW_pulse", "onoff_lif"),
+              ("se_printed_uW_pulse", "dual_lif"), ("mse_pct_signed", "onoff_lif"), ("mse_pct_signed", "dual_lif"),
+              ("power_pct_pulse", "dual_lif_reset"), ("mse_pct_rectified", "dual_lif_reset"),
+              ("se_printed_uW_pulse", "dual_lif_reset"))
+GRID_INFO = (("beta_mean_uV", "off"), ("amp_mean_mA", "onoff_lif"), ("amp_mean_mA", "dual_lif"))
+TAU_FIRST = 5.0  # the first pass's tau_m (s): the controllers' default, as the panels run them
+
+
+def grid_printed(metric, c):
+    return printed("mse_pct_rectified" if metric == "mse_pct_signed" else metric, c)
+
+
+def variant_sets(out):
+    """{variant: its settings} from the chunks' table.json."""
+    sets = {}
+    for path in sorted(glob.glob(os.path.join(out, "seeds*", "table.json"))):
+        with open(path) as fh:
+            for v in json.load(fh)["variants"]:
+                if sets.setdefault(v["name"], v["set"]) != v["set"]:
+                    raise SystemExit("variant %s has other settings in %s" % (v["name"], path))
+    return sets
+
+
+def grid_cell(ms, metric, c):
+    x = column(ms, metric, c)
+    m, sd = float(x.mean()), float(x.std(ddof=1))
+    row = dict(metric=metric, controller=c, mean=m, sd=sd, values=list(map(float, x)))
+    paper = grid_printed(metric, c)
+    if paper is not None:
+        d = abs(m - paper)
+        row.update(printed=paper, hit=bool(d <= sd), near=bool(d <= 2 * sd), log_ratio=math.log(m / paper) if m > 0 else None)
+    return row
+
+
+def grid(a):
+    """Every cell of the map with its hits (pre-registered rule); no ranking, no best cell."""
+    tm = twin_measures(a.root, a.out, a.allow_code_root)
+    sets = variant_sets(a.out)
+    seeds = sorted(s for v, s in tm if v == FIRST_PASS)
+    cells = sorted(((float(sets[v].get("high_nA", HIGH_NA)), float(sets[v].get("tau_m_s", TAU_FIRST)), v)
+                    for v in {v for v, _ in tm}), key=lambda x: (x[2] == FIRST_PASS, x[0], x[1]))
+    report = dict(out=os.path.abspath(a.out), seeds=seeds, rule="hit: |mean - printed| <= seed sd; near: <= 2 sd",
+                  cells=[])
+    print("drive x ramp map, twin seeds %s (%d); hit = |mean - printed| <= seed sd, near = within 2 sd" % (
+        ",".join(map(str, seeds)) if len(seeds) < 5 else "%d-%d" % (seeds[0], seeds[-1]), len(seeds)))
+    print("every cell in grid order; headline: on-off power (81), dual power (44), on-off MSE (11), dual MSE (30)")
+    for hi, tau, v in cells:
+        vs = sorted(s for vv, s in tm if vv == v)
+        if vs != seeds:
+            raise SystemExit("variant %s ran on seeds %s, the first pass on %s" % (v, vs, seeds))
+        ms = [tm[(v, s)] for s in seeds]
+        head = [grid_cell(ms, m, c) for m, c in GRID_HEADLINE]
+        other = [grid_cell(ms, m, c) for m, c in GRID_OTHER]
+        info = [grid_cell(ms, m, c) for m, c in GRID_INFO]
+        n_hit = sum(r["hit"] for r in head)
+        report["cells"].append(dict(variant=v, high_nA=hi, tau_m_s=tau, headline=head, other=other, info=info,
+                                    headline_hits=n_hit, hits_all_four=n_hit == 4,
+                                    headline_near=sum(r["near"] for r in head)))
+        print("\n%s  drive %.4f nA, tau_m %g s: headline hits %d of 4, near %d of 4%s" % (
+            v, hi, tau, n_hit, sum(r["near"] for r in head), "  (hits all four)" if n_hit == 4 else ""))
+        for r in head + other + info:
+            mark = "" if "printed" not in r else "  printed %-6g %s" % (
+                r["printed"], "HIT" if r["hit"] else "near" if r["near"] else "-")
+            print("  %-20s %-15s %9.3f +- %-7.3f%s" % (r["metric"], r["controller"], r["mean"], r["sd"], mark))
+    print("\ncells hitting all four headline numbers: %d of %d" % (
+        sum(c["hits_all_four"] for c in report["cells"]), len(report["cells"])))
+    if a.repeat_of:
+        report["repeat"] = grid_repeat(tm, sets, twin_measures(a.root, a.repeat_of, a.allow_code_root),
+                                       variant_sets(a.repeat_of), seeds)
+    if a.json:
+        with open(a.json, "w") as fh:
+            json.dump(report, fh, indent=1)
+
+
+def grid_repeat(tm, sets, old, old_sets, seeds):
+    """The pre-registered run check: cells with the same settings as another run's variants (the gap
+    tests' first pass and B4 levels), per seed, on every number the map reports."""
+    rows = []
+    for v, st_ in sorted(sets.items()):
+        twins = [w for w, ws in old_sets.items() if ws == st_]
+        if not twins:
+            continue
+        for s in seeds:
+            if (twins[0], s) not in old:
+                continue
+            for m, c in GRID_HEADLINE + GRID_OTHER + GRID_INFO:
+                x, y = tm[(v, s)][c][m], old[(twins[0], s)][c][m]
+                rows.append(dict(variant=v, other=twins[0], seed=s, metric=m, controller=c, diff=float(x - y)))
+    worst = max(rows, key=lambda r: abs(r["diff"])) if rows else None
+    print("\nrepeat check: %d numbers in %d cells against the earlier run; identical: %d; largest difference %s" % (
+        len(rows), len({r["variant"] for r in rows}), sum(r["diff"] == 0 for r in rows),
+        "none" if worst is None else "%.3g (%s %s, %s, seed %d)" % (
+            worst["diff"], worst["metric"], worst["controller"], worst["variant"], worst["seed"])))
+    return dict(rows=rows, identical=sum(r["diff"] == 0 for r in rows), n=len(rows))
+
+
 # ---------------------------------------------------------------- replay (development check)
 
 
@@ -716,6 +855,9 @@ def main():
                                       "it carries the in-batch first pass (name 'first-pass')")
     r.add_argument("--checkpoint-every-s", type=float, default=1800.0)
     r.add_argument("--checkpoint-every-steps", type=int, default=0)
+    r.add_argument("--checkpoint-keep", type=int, default=2, help="checkpoints kept (newest first)")
+    r.add_argument("--min-free-gb", type=float, default=0.0,
+                   help="refuse to start, or checkpoint and exit 75, under this much free disk (0: off)")
     r.add_argument("--fresh", action="store_true")
     r.add_argument("--no-checkpoints", action="store_true")
     s = sub.add_parser("summary")
@@ -735,14 +877,19 @@ def main():
     g.add_argument("--root", required=True)
     g.add_argument("--out", required=True)
     g.add_argument("--json")
+    m = sub.add_parser("grid", help="the drive x ramp sensitivity map (studies/README.md)")
+    m.add_argument("--root", required=True)
+    m.add_argument("--out", required=True)
+    m.add_argument("--repeat-of", help="an earlier run's out dir (the gap tests) for the run check")
+    m.add_argument("--json")
     p = sub.add_parser("replay")
     p.add_argument("--root", required=True)
     p.add_argument("--neuron", required=True)
     p.add_argument("--neuron-seeds", required=True)
-    for q in (r, s, c, g, p):
+    for q in (r, s, c, g, m, p):
         q.add_argument("--allow-code-root", action="store_true")
     a = ap.parse_args()
-    {"run": run, "summary": summary, "compare": compare, "gaps": gaps, "replay": replay}[a.cmd](a)
+    {"run": run, "summary": summary, "compare": compare, "gaps": gaps, "grid": grid, "replay": replay}[a.cmd](a)
 
 
 if __name__ == "__main__":
