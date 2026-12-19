@@ -773,3 +773,43 @@ nothing to fix in the runner. It is development only, n = 5 on each side, and de
 double-single development batch and the judgment are the GPU job's. (Four of the chunks record
 `code_changed_during_run`: documentation commits landed in this worktree, their `--root`, while they
 ran; the twin code and `adapters/`, `controllers/` were unchanged.)
+
+### Results: the twin passes on the held-out set (dec 19 2026)
+
+`parity/biswas_gpu.sh` on a3f6791 (`runs/biswas-parity/` in the `fleming-biswas-run` worktree), RTX
+3070, every stage rc 0: the development batch (twin seeds 0-15, 80 copies, 4,844 s), the judgment
+batch (twin seeds 100-131, 160 copies, 6,314 s) and the float64 spot check (seeds 100-107, 40 copies,
+4,354 s). Each chunk records a clean twin and `--root` at a3f6791, unchanged during its run.
+
+**Development look first** (double-single, twin 0-15 against NEURON 0-4): all 19 primary numbers
+inside their deltas, nothing to fix in the runner. Then the judgment, once.
+
+**The judgment: pass.** Twin seeds 100-131 (`f64+cableds`) against the held-out NEURON seeds 5-9,
+all 19 primary numbers equivalent (`heldout-ds/VERDICT-heldout.json`):
+
+| number | off | open loop | on-off LIF | dual LIF | dual reset |
+|---|---|---|---|---|---|
+| beta, uV (twin / NEURON) | 0.2399 / 0.2394 | 0.0580 / 0.0587 | 0.0530 / 0.0536 | 0.0910 / 0.0918 | 0.194 / 0.196 |
+| current, mA | | | 2.43 / 2.42 | 1.73 / 1.75 | 0.768 / 0.769 |
+| power, % of open loop | | | 98.3 / 97.5 | 49.7 / 50.6 | 13.9 / 13.9 |
+| MSE, % of off (rectified) | | 0.66 / 0.72 | 4.6 / 6.1 | 7.2 / 8.6 | 64.3 / 68.1 |
+| SE, %/uW (printed, pulse) | | 1.09 / 1.09 | 1.02 / 1.01 | 3.46 / 3.35 | 26.6 / 26.5 |
+
+The widest intervals relative to their deltas are the on-off and dual MSE (twin 1.5 and 1.4 points
+lower, 90 % intervals [-3.1, +0.1] and [-2.9, +0.1] against +-5) and the dual reset's MSE ([-9.1,
++1.5] against +-17).
+
+**Secondary, reported only** (each after the verdict, `--after-verdict`):
+- The float64 spot check (twin 100-107) against NEURON 5-9: all 19 inside their deltas; its on-off
+  and dual MSE intervals lie below 0 ([-3.8, -0.6] and [-3.7, -0.6] points), still inside +-5.
+- Double-single minus float64 on the same seeds 100-107: every mean paired difference is within about
+  one double-single seed sd, and the paired sd is about sqrt(2) seed sd, as for two independent
+  trajectories of one distribution (the runs are chaotic over 30 s). DBS off is identical.
+- The judgment batch against all 10 NEURON seeds pooled: all 19 inside their deltas.
+
+**Speed.** The judgment batch, 32 seeds x 5 controllers x 30 s (with each seed's 6 s steady state and
+the 2.02 s pre-roll), took 6,314 s on the GPU: 197 s per seed. NEURON took about 42 h of wall time for
+5 seeds x 5 controllers on this machine, about 8.4 h per seed: the twin is about 150x faster per seed.
+The float64 spot check took 544 s per seed at 40 copies.
+
+The gap tests (`studies/README.md` § Biswas & An 2024: gap tests) run next, as pre-registered.
