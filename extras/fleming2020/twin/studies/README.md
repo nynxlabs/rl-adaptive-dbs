@@ -600,7 +600,7 @@ SE open loop 1.08 (1.8), on-off 1.03 (6.5), dual 3.51 (8.57) %/uW.
 | question | verdict (pre-registered rule) | what moved (variant - first pass, 16 seeds) |
 |---|---|---|
 | B1 tau_m unit | authors only (best: 0.1 s, closest on 4 of 9) | 5 ms and 0.1 s make the ramp near bang-bang: on-off power 144 %, dual 69-74 %, MSE of on-off near 0. The 25 s probe slows it: on-off 49.6 %, dual 35.7 %, MSE up to 21 and 22, SE 4.2 and 6.3. The printed 81 % lies between the 5 s and 25 s ramps |
-| B2 Eq. (2) law | narrowed: first pass closest on 4 of 6 | the literal level reading holds about 0.75 mA: power 15 %, MSE about 60 % for both |
+| B2 Eq. (2) law | narrowed: first pass closest on 4 of 6 | the literal level reading holds about 1 mA: power 15 %, MSE about 60 % for both |
 | B3 starting current | settled: first pass closest on all 6; 2.5 mA ruled out | starting at 2.5 mA only raises power (on-off 115 %) |
 | B4 cortical drive | narrowed: 0.230 nA closest on 6 of 10 | see below |
 | B5 dual decrease (re-score) | narrowed: ramp closest on 2 of 3 | reset: power 13.9 % (44), SE 26.4 (8.57) farther; MSE 65 % (30) closer |
