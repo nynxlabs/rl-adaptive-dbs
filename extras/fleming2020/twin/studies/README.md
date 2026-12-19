@@ -492,6 +492,45 @@ the time. The sweep repeats G4-G11 on 16 seeds so the verdicts stand clear of th
   16-seed verdict beside the 4-seed one for each question, with the GPU hours measured. Seeds 0-3
   in double-single against the 4-seed float64 pass is reported as a replicate and decides nothing.
 
+### Gap tests: the 16-seed sweep results (dec 18 2026)
+
+As pre-registered above: G4-G10 on seeds 0-15 (four 248-copy batches) and G11 on seeds 0-15 (one
+64-copy batch), `f64+cableds`, every run rc 0 (`runs/table2-ds-gapsweep/reruns.txt`, `reruns.json`
+in the `feature/fleming-jax-twin` worktree; 1,056 variant copies). The batches took 31,556, 37,732,
+31,538 and 31,874 s, and G11 20,949 s: 42.7 h of wall time on the GPU, about 2 h of it paused by dev
+work, so about 40.5 GPU h (36 h extrapolated beforehand). The job's own scores after seeds 0-3 and
+after G11 timed out (a scorer that read each chunk array once per copy, quadratic in the batch size;
+fixed in 4ce3f30, which reproduces the 12-seed reading exactly); the reading here is that fixed
+scorer's, run once after the job ended.
+
+**The null flip** (in-batch double-single control vs the stored float64 first pass, seeds 0-15):
+within one first-pass seed sd on all 20 numbers (4 of 20 beyond it at 4 seeds). So at 16 seeds a
+reading that "matters" stands clear of chaos and code drift, and the double-single control reproduces
+the float64 first pass at this resolution.
+
+| question | 4 seeds (float64, dec 16) | 16 seeds (double-single) | what moved at 16 seeds (variant - control) |
+|---|---|---|---|
+| G4 rectification in (9b) | narrowed: first pass closest on 3 of 5 | **authors only**: full wave closest on 2 of 4 | full wave doubles self-tuning's power in s1 (11.7 -> 24.6 uW; paper 11.0) and s2 (10.2 -> 21.4; paper 17.9, closer), raises it in s3 (+1.7), lowers s3 MSE by 2.8; s1/s2 MSE within noise |
+| G5 theta(0) | narrowed: first pass closest on 2 of 3; 10 ruled out | narrowed: first pass closest on 2 of 3; 10 ruled out (same) | power only, +0.5 to +2.1 uW |
+| G6 theta integrator | settled: no reading matters | settled: no reading matters (same) | nothing |
+| G7 the controller's error | settled: first pass closest on all 6; absolute ruled out | settled: the same (same) | absolute error: MSE up, power down, every cell |
+| G8 controller timing | narrowed: first pass closest on 10 of 13; 100 ms newest ARV ruled out | narrowed: first pass closest on 8 of 10; none ruled out | the 100 ms mean ARV raises MSE by 2-6 points in five cells; the newest-ARV variant by 2-3.5 in three |
+| G9 scenario 3 impedance | narrowed: current control closest on 4 of 6 | narrowed: current control closest on 4 of 6 (same) | current control: s3 MSE 44.9 -> 19.9, 62.3 -> 33.9, 42.9 -> 16.4 (paper 6.5, 23.0, 4.0); power x3-4 (45.3, 24.6, 52.2 uW; paper 11.2, 6.2, 27.7) |
+| G10 high drive | narrowed: first pass closest on 16 of 18 | narrowed: first pass closest on 18 of 20 (same) | the 26 spikes/s bias raises every MSE (+2 to +18 points) and lowers power (-0.2 to -2.2 uW) |
+| G11 scenario 2 settling | settled: first pass closest on the one number that matters | **settled: no reading matters** | 6 s more at low drive moves nothing |
+
+**What changed with 16 seeds.** G4 went from narrowed to authors only: at 4 seeds the first pass won
+on scenario 1-2 MSE moves that were noise; at 16 seeds those don't matter, and on the four numbers
+that do, full wave is closer on two (s2 power, s3 MSE) and farther on two (s1 and s3 power). G8 kept
+its verdict but no reading is ruled out any more. G11's one mover at 4 seeds (s2 P40 MSE +1.75) was
+noise. The other five verdicts stand as filed. Every reading is a labelled sensitivity record:
+nothing is adopted, and no frozen pass changes.
+
+**Readings that move Table 2 beyond its seed spread, at 16 seeds:** the controller's error (G7, ruled
+out), scenario 3's impedance mode (G9), the high drive level (G10), the rectification in (9b) (G4,
+self-tuning's power), the ARV read per controller period (G8), and theta(0) on self-tuning's power
+(G5). Within noise: the theta integrator (G6) and scenario 2's settling (G11).
+
 ### Gap tests: the paper-only readings and how each is tested
 
 The adopted entries of the frozen paper-only ledger (`pawtrace/fleming2020selftuning/paper-only/first-pass-scored`).
